@@ -1,8 +1,8 @@
 diff --git a/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2/gpuppm.c b/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2/gpuppm.c
-index 38d21995a..8c32e4a7c 100644
+index 38d21995a..a7da5d391 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2/gpuppm.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2/gpuppm.c
-@@ -291,21 +291,13 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
+@@ -291,21 +291,11 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
  		*floor_idx = floor_info;
  		break;
  	case LIMIT_THERMAL_AP:
@@ -16,23 +16,81 @@ index 38d21995a..8c32e4a7c 100644
 -					(unsigned int)ceiling_info);
 -		} else
 -			*ceiling_idx = GPUPPM_RESET_IDX;
-+		/* thermal limit removed */
 +		*ceiling_idx = GPUPPM_RESET_IDX;
  		*floor_idx = GPUPPM_KEEP_IDX;
  		break;
  	case LIMIT_THERMAL_EB:
 -		/* limit info: OPP index */
 -		*ceiling_idx = ceiling_info;
-+		/* thermal limit removed */
 +		*ceiling_idx = GPUPPM_RESET_IDX;
  		*floor_idx = GPUPPM_KEEP_IDX;
  		break;
  	case LIMIT_SRAMRC:
+@@ -322,55 +312,19 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
+ 			*floor_idx = GPUPPM_RESET_IDX;
+ 		break;
+ 	case LIMIT_BATT_OC:
+-		/* limit info: freq */
+-		if (ceiling_info > 0) {
+-			if (target == TARGET_STACK)
+-				*ceiling_idx = __gpufreq_get_idx_by_fstack(
+-					(unsigned int)ceiling_info);
+-			else
+-				*ceiling_idx = __gpufreq_get_idx_by_fgpu(
+-					(unsigned int)ceiling_info);
+-		} else
+-			*ceiling_idx = ceiling_info;
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_BATT_PERCENT:
+-		/* limit info: freq */
+-		if (ceiling_info > 0) {
+-			if (target == TARGET_STACK)
+-				*ceiling_idx = __gpufreq_get_idx_by_fstack(
+-					(unsigned int)ceiling_info);
+-			else
+-				*ceiling_idx = __gpufreq_get_idx_by_fgpu(
+-					(unsigned int)ceiling_info);
+-		} else
+-			*ceiling_idx = ceiling_info;
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_LOW_BATT:
+-		/* limit info: freq */
+-		if (ceiling_info > 0) {
+-			if (target == TARGET_STACK)
+-				*ceiling_idx = __gpufreq_get_idx_by_fstack(
+-					(unsigned int)ceiling_info);
+-			else
+-				*ceiling_idx = __gpufreq_get_idx_by_fgpu(
+-					(unsigned int)ceiling_info);
+-		} else
+-			*ceiling_idx = ceiling_info;
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_PBM:
+-		/* limit info: power */
+-		if (ceiling_info > 0) {
+-			if (target == TARGET_STACK)
+-				*ceiling_idx = __gpufreq_get_idx_by_pstack(
+-					(unsigned int)ceiling_info);
+-			else
+-				*ceiling_idx = __gpufreq_get_idx_by_pgpu(
+-					(unsigned int)ceiling_info);
+-		} else
+-			*ceiling_idx = GPUPPM_RESET_IDX;
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_APIBOOST:
 diff --git a/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2_legacy/gpuppm_legacy.c b/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2_legacy/gpuppm_legacy.c
-index f6bf930bd..6a8bcebff 100644
+index f6bf930bd..3ab9ca8c1 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2_legacy/gpuppm_legacy.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2_legacy/gpuppm_legacy.c
-@@ -337,21 +337,13 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
+@@ -337,21 +337,11 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
  		*floor_idx = floor_info;
  		break;
  	case LIMIT_THERMAL_AP:
@@ -46,34 +104,133 @@ index f6bf930bd..6a8bcebff 100644
 -					(unsigned int)ceiling_info);
 -		} else
 -			*ceiling_idx = GPUPPM_RESET_IDX;
-+		/* thermal limit removed */
 +		*ceiling_idx = GPUPPM_RESET_IDX;
  		*floor_idx = GPUPPM_KEEP_IDX;
  		break;
  	case LIMIT_THERMAL_EB:
 -		/* limit info: OPP index */
 -		*ceiling_idx = ceiling_info;
-+		/* thermal limit removed */
 +		*ceiling_idx = GPUPPM_RESET_IDX;
  		*floor_idx = GPUPPM_KEEP_IDX;
  		break;
  	case LIMIT_SRAMRC:
+@@ -368,31 +358,19 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
+ 			*floor_idx = GPUPPM_RESET_IDX;
+ 		break;
+ 	case LIMIT_BATT_OC:
+-		/* limit info: batt_oc_level */
+-		*ceiling_idx = __gpufreq_get_batt_oc_idx(ceiling_info);
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_BATT_PERCENT:
+-		/* limit info: batt_percent_level */
+-		*ceiling_idx = __gpufreq_get_batt_percent_idx(ceiling_info);
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_LOW_BATT:
+-		/* limit info: low_batt_level */
+-		*ceiling_idx = __gpufreq_get_low_batt_idx(ceiling_info);
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_PBM:
+-		/* limit info: power */
+-		if (ceiling_info > 0) {
+-			if (target == TARGET_STACK)
+-				*ceiling_idx = __gpufreq_get_idx_by_pstack(
+-					(unsigned int)ceiling_info);
+-			else
+-				*ceiling_idx = __gpufreq_get_idx_by_pgpu(
+-					(unsigned int)ceiling_info);
+-		} else
+-			*ceiling_idx = GPUPPM_RESET_IDX;
++		*ceiling_idx = GPUPPM_RESET_IDX;
+ 		*floor_idx = GPUPPM_KEEP_IDX;
+ 		break;
+ 	case LIMIT_APIBOOST:
+diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c
+index 26f5744c6..ec09a6494 100644
+--- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c
++++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c
+@@ -245,6 +245,8 @@ void exec_battery_oc_callback(enum BATTERY_OC_LEVEL_TAG battery_oc_level)
+ {
+ 	int i;
+ 
++	return;
++
+ 	if (g_battery_oc_stop == 1) {
+ 		pr_info("[%s] g_battery_oc_stop=%d\n"
+ 			, __func__, g_battery_oc_stop);
+diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c
+index 4a50c12cb..7e1d38497 100644
+--- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c
++++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c
+@@ -344,6 +344,8 @@ static int __used decide_and_throttle(enum LOW_BATTERY_USER_TAG user, unsigned i
+ 	int temp_cur_stage = 0;
+ 	unsigned int lbat_thl_lv = 0, lvsys_thl_lv = 0;
+ 
++	return 0;
++
+ 	if (!lbat_data) {
+ 		pr_info("[%s] Failed to create lbat_data\n", __func__);
+ 		return -ENODATA;
+diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c
+index 670672568..7f9cda2b4 100644
+--- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c
++++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c
+@@ -100,6 +100,7 @@ void mt_ppm_dlpt_set_limit_by_pbm(unsigned int limited_power)
+ 		goto end;
+ 	}
+ 
++	budget = 0;
+ 	dlpt_policy.req.power_budget = budget;
+ 	dlpt_policy.is_activated = (budget) ? true : false;
+ 
+diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c
+index c23b37ba9..5b98948a3 100644
+--- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c
++++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c
+@@ -74,6 +74,7 @@ static void ppm_pwrthro_bat_per_protect(BATTERY_PERCENT_LEVEL level)
+ 		break;
+ 	}
+ 
++	limited_power = 0;
+ 	pwrthro_policy.req.power_budget = limited_power;
+ 	pwrthro_policy.is_activated = (limited_power) ? true : false;
+ 	ppm_unlock(&pwrthro_policy.lock);
+@@ -112,6 +113,7 @@ static void ppm_pwrthro_bat_oc_protect(enum BATTERY_OC_LEVEL_TAG level, void *da
+ 		break;
+ 	}
+ 
++	limited_power = 0;
+ 	pwrthro_policy.req.power_budget = limited_power;
+ 	pwrthro_policy.is_activated = (limited_power) ? true : false;
+ 	ppm_unlock(&pwrthro_policy.lock);
+@@ -152,6 +154,7 @@ void ppm_pwrthro_low_bat_protect(enum LOW_BATTERY_LEVEL_TAG level, void *data)
+ 		break;
+ 	}
+ 
++	limited_power = 0;
+ 	pwrthro_policy.req.power_budget = limited_power;
+ 	pwrthro_policy.is_activated = (limited_power) ? true : false;
+ 	ppm_unlock(&pwrthro_policy.lock);
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_thermal.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_thermal.c
-index 209f5968b..8074727d2 100644
+index 209f5968b..a9283194b 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_thermal.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_thermal.c
-@@ -31,6 +31,9 @@ static struct ppm_policy_data thermal_policy = {
+@@ -31,6 +31,8 @@ static struct ppm_policy_data thermal_policy = {
  
  void mt_ppm_cpu_thermal_protect(unsigned int limited_power)
  {
-+	/* thermal limit removed: ignore any thermal power budget */
 +	goto end;
 +
  	FUNC_ENTER(FUNC_LV_POLICY);
  
  	ppm_ver("Get budget from thermal => limited_power = %d\n",
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/sched/core_ctl/core_ctl.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/sched/core_ctl/core_ctl.c
-index 6de8d9810..bfc841b13 100644
+index 6de8d9810..8786820fd 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/sched/core_ctl/core_ctl.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/sched/core_ctl/core_ctl.c
 @@ -1924,7 +1924,7 @@ static int cluster_init(const struct cpumask *mask)
@@ -81,133 +238,120 @@ index 6de8d9810..bfc841b13 100644
  
  	if (cluster->cluster_id == AB_CLUSTER_ID) {
 -		cluster->thermal_degree_thres = 65000;
-+		cluster->thermal_degree_thres = INT_MAX; /* thermal limit removed */
++		cluster->thermal_degree_thres = INT_MAX;
  		cluster->thermal_up_thres = INT_MAX;
  	} else {
  		cluster->thermal_degree_thres = INT_MAX;
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/ap_thermal_limit.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/ap_thermal_limit.c
-index 6f6781306..c351133c1 100644
+index 6f6781306..c723d5104 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/ap_thermal_limit.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/ap_thermal_limit.c
-@@ -181,6 +181,8 @@ struct apthermolmt_user *handle, unsigned int limit)
+@@ -181,6 +181,7 @@ struct apthermolmt_user *handle, unsigned int limit)
  	final_limit = MIN(final_limit, _users[2]->cpu_limit);
  	final_limit = MIN(final_limit, _users[3]->cpu_limit);
  	final_limit = MIN(final_limit, _users[4]->cpu_limit);
-+	/* thermal limit removed: always report "no limit" */
 +	final_limit = 0x7FFFFFFF;
  #else
  #error "handle this!"
  #endif
-@@ -231,6 +233,8 @@ struct apthermolmt_user *handle, unsigned int limit)
+@@ -231,6 +232,7 @@ struct apthermolmt_user *handle, unsigned int limit)
  	final_limit = MIN(final_limit, _users[2]->vpu_limit);
  	final_limit = MIN(final_limit, _users[3]->vpu_limit);
  	final_limit = MIN(final_limit, _users[4]->vpu_limit);
-+	/* thermal limit removed: always report "no limit" */
 +	final_limit = 0x7FFFFFFF;
  #else
  #error "handle this!"
  #endif
-@@ -282,6 +286,8 @@ struct apthermolmt_user *handle, unsigned int limit)
+@@ -282,6 +284,7 @@ struct apthermolmt_user *handle, unsigned int limit)
  	final_limit = MIN(final_limit, _users[2]->mdla_limit);
  	final_limit = MIN(final_limit, _users[3]->mdla_limit);
  	final_limit = MIN(final_limit, _users[4]->mdla_limit);
-+	/* thermal limit removed: always report "no limit" */
 +	final_limit = 0x7FFFFFFF;
  #else
  #error "handle this!"
  #endif
-@@ -332,6 +338,8 @@ struct apthermolmt_user *handle, unsigned int limit)
+@@ -332,6 +335,7 @@ struct apthermolmt_user *handle, unsigned int limit)
  	final_limit = MIN(final_limit, _users[2]->gpu_limit);
  	final_limit = MIN(final_limit, _users[3]->gpu_limit);
  	final_limit = MIN(final_limit, _users[4]->gpu_limit);
-+	/* thermal limit removed: always report "no limit" */
 +	final_limit = 0x7FFFFFFF;
  #else
  #error "handle this!"
  #endif
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/coolers/mtk_cooler_mutt_gen97.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/coolers/mtk_cooler_mutt_gen97.c
-index e5965a587..8df061e79 100644
+index e5965a587..a13c6cb66 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/coolers/mtk_cooler_mutt_gen97.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/common/coolers/mtk_cooler_mutt_gen97.c
-@@ -738,6 +738,9 @@ static int mtk_cl_mdoff_set_cur_state(struct thermal_cooling_device *cdev,
+@@ -738,6 +738,8 @@ static int mtk_cl_mdoff_set_cur_state(struct thermal_cooling_device *cdev,
  {
  	unsigned int type = *(unsigned int *)cdev->devdata;
  
-+	/* thermal cooler disabled */
 +	return 0;
 +
  	if (!IS_MUTT_TYPE_VALID(type)) {
  		mtk_cooler_mutt_dprintk_always(
  			"[%s] %s: Invalid mutt type %d\n",
-@@ -851,6 +854,9 @@ static int mtk_cl_noIMS_set_cur_state(struct thermal_cooling_device *cdev,
+@@ -851,6 +853,8 @@ static int mtk_cl_noIMS_set_cur_state(struct thermal_cooling_device *cdev,
  {
  	unsigned int type = *(unsigned int *)cdev->devdata;
  
-+	/* thermal cooler disabled */
 +	return 0;
 +
  	if (!IS_MUTT_TYPE_VALID(type)) {
  		mtk_cooler_mutt_dprintk_always(
  			"[%s] %s: Invalid mutt type %d\n",
-@@ -1007,6 +1013,9 @@ struct thermal_cooling_device *cdev, unsigned long state)
+@@ -1007,6 +1011,8 @@ struct thermal_cooling_device *cdev, unsigned long state)
  	unsigned int type = id / MAX_NUM_INSTANCE_MTK_COOLER_MUTT;
  	unsigned int cooler_id = id % MAX_NUM_INSTANCE_MTK_COOLER_MUTT;
  
-+	/* thermal cooler disabled */
 +	return 0;
 +
  	if (!IS_MUTT_TYPE_VALID(type)) {
  		mtk_cooler_mutt_dprintk_always(
  			"[%s] %s: Invalid mutt type %d\n",
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_backlight.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_backlight.c
-index 24510cfde..33bc3b6fa 100644
+index 24510cfde..8c6d27de3 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_backlight.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_backlight.c
-@@ -96,6 +96,9 @@ static void mtk_cl_backlight_set_max_brightness_limit(void)
+@@ -96,6 +96,8 @@ static void mtk_cl_backlight_set_max_brightness_limit(void)
  	int i;
  	int nCoolerId;		/* /< Backlight Cooler ID */
  
-+	/* thermal cooler disabled */
 +	return 0;
 +
  	/* Get Cooler ID */
  	nCoolerId = *((int *)cdev->devdata);
  
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_cam.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_cam.c
-index 721d69d59..7cd58bb2a 100644
+index 721d69d59..60452f0e4 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_cam.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/mtk_cooler_cam.c
-@@ -216,6 +216,9 @@ static int mtk_cl_cam_get_cur_state
+@@ -216,6 +216,8 @@ static int mtk_cl_cam_get_cur_state
  static int mtk_cl_cam_set_cur_state
  	(struct thermal_cooling_device *cdev, unsigned long state)
  {
-+	/* thermal cooler disabled */
 +	return 0;
 +
  	/* mtk_cooler_cam_dprintk("%s %s %d\n", __func__, cdev->type, state); */
  
  	*((unsigned long *)cdev->devdata) = state;
-@@ -474,6 +477,9 @@ static int mtk_cl_cam_urgent_get_cur_state
+@@ -474,6 +476,8 @@ static int mtk_cl_cam_urgent_get_cur_state
  static int mtk_cl_cam_urgent_set_cur_state
  	(struct thermal_cooling_device *cdev, unsigned long state)
  {
-+	/* thermal cooler disabled */
 +	return 0;
 +
  	/* mtk_cooler_cam_dprintk("%s %s %d\n", __func__, cdev->type, state); */
  
  	*((unsigned long *)cdev->devdata) = state;
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/mtk_thermal_monitor.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/mtk_thermal_monitor.c
-index 543cfdda2..47652f29b 100644
+index 543cfdda2..9eed3e818 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/mtk_thermal_monitor.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/mtk_thermal_monitor.c
-@@ -1323,6 +1323,13 @@ static int mtk_thermal_wrapper_get_temp
+@@ -1323,6 +1323,10 @@ static int mtk_thermal_wrapper_get_temp
  		*temperature = nTemperature;
  	}
  
-+	/* temperature display disabled: report 0 for every zone except
-+	 * battery and charger (hardware protection is unaffected)
-+	 */
 +	if (strncmp(thermal->type, "mtktsbattery", 12) &&
 +	    strncmp(thermal->type, "mtktscharger", 12))
 +		*temperature = 0;
@@ -216,10 +360,10 @@ index 543cfdda2..47652f29b 100644
  	THRML_STORAGE_LOG(THRML_LOGGER_MSG_ZONE_TEMP, get_temp,
  				thermal->type, (int)*temperature);
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/src/mtk_tc_wrapper.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/src/mtk_tc_wrapper.c
-index e7f256135..54625d2c2 100644
+index e7f256135..f505b89c9 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/src/mtk_tc_wrapper.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/thermal/v2/src/mtk_tc_wrapper.c
-@@ -828,16 +828,8 @@ void dump_lvts_error_data_info(void)
+@@ -828,16 +828,7 @@ void dump_lvts_error_data_info(void)
  
  int tscpu_read_temperature_info(struct seq_file *m, void *v)
  {
@@ -233,37 +377,33 @@ index e7f256135..54625d2c2 100644
 -	seq_puts(m, "-----------------\n");
 -	lvts_tscpu_dump_cali_info(m, v);
 -#endif
-+	/* temperature display disabled: no live temperature, no debug dump */
 +	seq_puts(m, "curr_temp = 0\n");
  	return 0;
  }
  
 diff --git a/kernel/kernel_device_modules-6.6/drivers/samsung/pm/sec_thermistor/sec_thermistor.c b/kernel/kernel_device_modules-6.6/drivers/samsung/pm/sec_thermistor/sec_thermistor.c
-index 969917193..496d38051 100644
+index 969917193..bf9138101 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/samsung/pm/sec_thermistor/sec_thermistor.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/samsung/pm/sec_thermistor/sec_thermistor.c
-@@ -250,6 +250,9 @@ static ssize_t sec_therm_show_temperature(struct device *dev,
+@@ -250,6 +250,8 @@ static ssize_t sec_therm_show_temperature(struct device *dev,
  	else
  		return adc;
  
-+	/* temperature display disabled */
 +	temp = 0;
 +
  	return sprintf(buf, "%d\n", temp);
  }
  
 diff --git a/kernel/kernel_device_modules-6.6/drivers/thermal/mediatek/cpu_isolate_cooling.c b/kernel/kernel_device_modules-6.6/drivers/thermal/mediatek/cpu_isolate_cooling.c
-index ec8325d62..0f6ae9974 100644
+index ec8325d62..6687b509d 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/thermal/mediatek/cpu_isolate_cooling.c
 +++ b/kernel/kernel_device_modules-6.6/drivers/thermal/mediatek/cpu_isolate_cooling.c
-@@ -48,6 +48,9 @@ static int cpu_isolate_set_cur_state(struct thermal_cooling_device *cdev, unsign
+@@ -48,6 +48,8 @@ static int cpu_isolate_set_cur_state(struct thermal_cooling_device *cdev, unsign
  	if (state > dev->max_state)
  		return -EINVAL;
  
-+	/* thermal limit removed: never isolate CPUs for cooling */
 +	return 0;
 +
  	dev->cur_state = state;
  
  	if (state == 1)
-  
