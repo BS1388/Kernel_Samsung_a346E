@@ -1,17 +1,5 @@
 #!/bin/bash
-# Kernel build for Samsung A346E (MediaTek mt6877, kernel-6.6).
-#
-# Options (env vars, set by .github/workflows/build_kernel.yml):
-#   PERMISSIVE=true           apply Permissive/selinux-make-permissive.patch
-#   CUSTOM_PATCH=true         also apply patch/*.patch
-#   KSU_VERSION, KSU_GIT_TAG  KernelSU-Next version, used when no git checkout is found
-#
-# kernel-6.6/ stays pristine upstream. Device fixes are patches in
-# kernel/patches-kernel-6.6/, applied on every build
-# (manual use: kernel/patches-kernel-6.6/apply.sh [--check|--revert]).
 set -Eeuo pipefail
-
-# ---- Globals ----------------------------------------------------------------
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PATH="${ROOT_DIR}/bin:${PATH}"
@@ -20,12 +8,10 @@ export TMPDIR=/tmp
 PRODUCT="a34x"
 DEVICE_MODULES_DIR="kernel_device_modules-6.6"
 OUT_BASE="${ROOT_DIR}/out/target/product/${PRODUCT}/obj"
-OUT_BASE_REL="../out/target/product/${PRODUCT}/obj"   # relative to kernel/
+OUT_BASE_REL="../out/target/product/${PRODUCT}/obj"
 DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
 SIG_FRAGMENT="${DEVICE_MODULES_DIR}/kernel/configs/disable_module_sig.config"
 IDENT='[a-zA-Z_][a-zA-Z0-9_]*'
-
-# ---- Helpers ----------------------------------------------------------------
 
 RED='\033[1;31m'; YELLOW='\033[1;33m'; BLUE='\033[1;34m'; GREEN='\033[1;32m'; NC='\033[0m'
 
@@ -35,7 +21,6 @@ warn() { echo -e "\n${YELLOW}[WARN] $*${NC}" >&2; }
 die()  { echo -e "\n${RED}[ERROR] $*${NC}" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# Kernel source dir (Kernel-6.6 or kernel-6.6)
 detect_kernel_dir() {
   local d
   for d in Kernel-6.6 kernel-6.6; do
@@ -47,7 +32,6 @@ detect_kernel_dir() {
   die "Could not find kernel-6.6 or Kernel-6.6 with Makefile in ${ROOT_DIR}"
 }
 
-# Print the first existing directory among the arguments
 first_dir() {
   local d
   for d in "$@"; do
@@ -59,7 +43,6 @@ first_dir() {
   return 1
 }
 
-# Real copy of src into dst (symlinks resolved); a symlinked dst is replaced
 mirror_dir() {
   local src="$1" dst="$2"
   if [ -L "$dst" ]; then rm -f "$dst"; fi
@@ -82,7 +65,6 @@ download() {
   return 1
 }
 
-# add_include <file> <header>: add "#include <header>" unless already present
 add_include() {
   local file="$1" header="$2"
   if grep -q "$header" "$file"; then
@@ -95,7 +77,6 @@ add_include() {
   fi
 }
 
-# each_source <dir> <command...>: run <command...> <file> for every .c/.h under dir
 each_source() {
   local dir="$1" f
   shift
@@ -108,12 +89,10 @@ macro_re() {
   printf '^#define[[:space:]]*%s[[:space:]]*(%s[[:space:]]*,[[:space:]]*%s)' "$1" "$IDENT" "$IDENT"
 }
 
-# True if "#define <name>(" in file sits right under an "#ifndef <name>"
 macro_guarded() {
   grep -B2 "^#define[[:space:]]*$2[[:space:]]*(" "$1" | grep "#ifndef $2" >/dev/null
 }
 
-# Drop custom MAX(a,b)/MIN(a,b) macros that clash with linux/minmax.h
 strip_minmax_macros() {
   local skip_guarded=false file max_re min_re
   if [ "${1:-}" = "--skip-guarded" ]; then
@@ -134,14 +113,11 @@ strip_minmax_macros() {
   add_include "$file" linux/minmax.h
 }
 
-# ---- Host setup & sources ---------------------------------------------------
-
 setup_system() {
   log "ROOT_DIR=${ROOT_DIR}"
   mkdir -p "${ROOT_DIR}/bin"
   ulimit -n 4096 2>/dev/null || warn "ulimit -n 4096 failed"
 
-  # GitHub Actions installs these in the workflow
   if [ -z "${GITHUB_ACTIONS:-}" ] && have apt-get; then
     log "Installing host dependencies"
     sudo apt-get update -y || warn "apt-get update failed"
@@ -240,9 +216,6 @@ link_prebuilts() {
   done
 }
 
-# ---- Source-tree patches ----------------------------------------------------
-
-# kernel/patches-kernel-6.6/*.patch: always applied, idempotent
 apply_kernel66_patches() {
   local kdir applier="${ROOT_DIR}/kernel/patches-kernel-6.6/apply.sh"
   kdir="$(detect_kernel_dir)"
@@ -257,7 +230,15 @@ apply_kernel66_patches() {
   ok "kernel-6.6 patches applied"
 }
 
-# PERMISSIVE / CUSTOM_PATCH build options
+patch_base_dir() {
+  local p="$1" kdir="$2" first
+  first="$(grep -m1 -E '^\+\+\+ ' "$p" | sed -E 's/^\+\+\+ (b\/)?//; s/[[:space:]].*$//')"
+  case "$first" in
+    kernel/kernel_device_modules-6.6/*|kernel/vendor/*|vendor/*) echo "$ROOT_DIR" ;;
+    *) echo "$kdir" ;;
+  esac
+}
+
 apply_optional_patches() {
   local kdir patch_file p patch_log=/tmp/permissive.log
   local -a extra
@@ -288,16 +269,15 @@ apply_optional_patches() {
     else
       log "CUSTOM_PATCH=true -> applying ${#extra[@]} patch(es)"
       for p in "${extra[@]}"; do
-        patch -p1 -d "$kdir" --forward --batch < "$p" \
+        local base; base="$(patch_base_dir "$p" "$kdir")"
+        log "  $(basename "$p") -> $base"
+        patch -p1 -d "$base" --forward --batch < "$p" \
           || warn "$(basename "$p") failed or was already applied"
       done
     fi
   fi
 }
 
-# ---- Compat fixes: kernel-6.6 vs device modules (run from kernel/) ----------
-
-# struct loop_device moved out of <linux/loop.h>, but zram_ext.c still needs it
 restore_loop_header() {
   local header="kernel-6.6/include/linux/loop.h" d
 
@@ -366,7 +346,6 @@ LOOP_EOF
     ok "Created $header"
   fi
 
-  # Keep the source trees in sync so later rsyncs carry it over
   for d in kernel-6.6 Kernel-6.6; do
     if [ -d "${ROOT_DIR}/${d}" ] && [ ! -f "${ROOT_DIR}/${d}/include/linux/loop.h" ]; then
       mkdir -p "${ROOT_DIR}/${d}/include/linux"
@@ -375,7 +354,6 @@ LOOP_EOF
   done
 }
 
-# Old drivers define their own MAX/MIN, which now collide with minmax.h
 fix_minmax_redefinitions() {
   local vendor_dir
 
@@ -401,7 +379,6 @@ patch_cred_file() {
   fi
 }
 
-# get_current_cred_module()/put_cred_module() no longer exist
 fix_mali_cred() {
   local dir
   dir="$(first_dir "${ROOT_DIR}/vendor/mediatek/kernel_modules/gpu" \
@@ -410,7 +387,6 @@ fix_mali_cred() {
   each_source "$dir" patch_cred_file
 }
 
-# max_t() in an array size is a VLA under -Werror=vla
 fix_stmmac_vla() {
   local file="${DEVICE_MODULES_DIR}/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c"
   if [ -f "$file" ] && grep -q "status\[max_t" "$file"; then
@@ -419,8 +395,6 @@ fix_stmmac_vla() {
   fi
 }
 
-# sec_thermistor / sec_pm_debug / sec_wakeup_cpu_allocator failed to build:
-# missing SEC_PM Kconfig, sec_thermistor/ not in the Makefile, private power.h include
 fix_samsung_pm() {
   local pm_dir="${DEVICE_MODULES_DIR}/drivers/samsung/pm"
   local kconfig="${pm_dir}/Kconfig"
@@ -457,7 +431,6 @@ fix_samsung_pm() {
       sed -i -e '/^\/\* #include ".*kernel\/power\/power.h" \*\//d' \
              -e 's|^#include ".*kernel/power/power.h"|/* compat: removed private power.h for kernel-6.6 */|' "$wakeup"
     fi
-    # PM_POST_SUSPEND / register_pm_notifier came in through power.h
     if ! grep -q 'linux/suspend.h' "$wakeup"; then
       if grep -q 'uapi/linux/sched/types.h' "$wakeup"; then
         sed -i '/#include <uapi\/linux\/sched\/types.h>/a #include <linux\/suspend.h>\n#include <linux\/pm.h>' "$wakeup"
@@ -470,7 +443,6 @@ fix_samsung_pm() {
   fi
 }
 
-# UFS_CMD_ERR was removed upstream
 fix_ufs_cmd_err() {
   local file="${DEVICE_MODULES_DIR}/drivers/ufs/vendor/ufs-sec-feature.c"
 
@@ -494,10 +466,6 @@ apply_compat_fixes() {
   fix_ufs_cmd_err
 }
 
-# ---- Workspace: kernel/ (bazel rejects symlinks pointing outside it) --------
-
-# rsync --copy-links turns drivers/kernelsu into a plain copy, so Kbuild can no
-# longer read the git version and falls back to "v0.0.1 (1)". Write the real one.
 stamp_ksu_version() {
   local kbuild="${ROOT_DIR}/kernel/kernel-6.6/drivers/kernelsu/Kbuild"
   local code="" tag="" src="" d
@@ -560,7 +528,6 @@ sync_bazel_rules() {
   fi
 }
 
-# //Google-FDO:kernel.afdo is resolved from the workspace root
 sync_fdo() {
   local src size
 
@@ -602,7 +569,6 @@ setup_bazel_wrapper() {
   done
 }
 
-# Same module listed twice in modules.order must not count as a name conflict
 fix_modules_check() {
   local script="kernel-6.6/scripts/modules-check.sh"
 
@@ -671,8 +637,6 @@ link_mkbootimg() {
   fi
 }
 
-# sign-file fails in the bazel sandbox (mtk_signing_key.pem not found), so make
-# sure the key is everywhere it is looked up and turn module signing off
 setup_module_signing() {
   local key="" candidate dest opt gki mtk_defconfig
 
@@ -704,186 +668,4 @@ setup_module_signing() {
     for opt in MODULE_SIG MODULE_SIG_FORCE MODULE_SIG_ALL MODULE_SIG_SHA512 MODULE_SIG_PROTECT; do
       sed -i "s/^CONFIG_${opt}[[:space:]]*=.*/# CONFIG_${opt} is not set/" "$gki"
     done
-    if ! grep -q "CONFIG_MODULE_SIG" "$gki"; then
-      echo "# CONFIG_MODULE_SIG is not set" >> "$gki"
-    fi
-  fi
-
-  mtk_defconfig="${DEVICE_MODULES_DIR}/arch/arm64/configs/mediatek-bazel_defconfig"
-  if [ -f "$mtk_defconfig" ]; then
-    sed -i 's|CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"|' "$mtk_defconfig"
-  fi
-
-  mkdir -p "$(dirname "$SIG_FRAGMENT")"
-  cat > "$SIG_FRAGMENT" <<'SIG_EOF'
-# Disable module signing for custom kernel builds - fixes bazel sandbox sign-file failure
-CONFIG_MODULE_SIG=n
-# CONFIG_MODULE_SIG_FORCE is not set
-# CONFIG_MODULE_SIG_ALL is not set
-# CONFIG_MODULE_SIG_SHA512 is not set
-CONFIG_MODULE_SIG_HASH=""
-CONFIG_MODULE_SIG_KEY=""
-CONFIG_SYSTEM_TRUSTED_KEYRING=n
-SIG_EOF
-  ok "Module signing disabled via $SIG_FRAGMENT"
-}
-
-prepare_workspace() {
-  log "Preparing kernel/ workspace"
-
-  # Patch the source tree first so the copy below carries the patches
-  apply_kernel66_patches
-  apply_optional_patches
-
-  pushd "${ROOT_DIR}/kernel" >/dev/null
-  sync_kernel_tree
-  stamp_ksu_version
-  sync_bazel_rules
-  sync_fdo
-  setup_bazel_wrapper
-  fix_modules_check
-  link_mkbootimg
-  setup_module_signing
-  apply_compat_fixes
-  popd >/dev/null
-
-  ok "Workspace prepared"
-}
-
-# ---- Build ------------------------------------------------------------------
-
-# Stop the kleaf stamp from adding "-maybe-dirty", and fix Samsung scripts that
-# have an SPDX line before the shebang (run by /bin/sh -> "source: not found")
-patch_stamp() {
-  local stamp bs tmp
-
-  log "Patching stamp.bzl and script shebangs"
-  for stamp in "${ROOT_DIR}/kernel/build/kernel/kleaf/impl/stamp.bzl" \
-               "${ROOT_DIR}/aosp-kernel/build/kernel/kleaf/impl/stamp.bzl"; do
-    if [ -f "$stamp" ]; then
-      sed -i -e "s/stable_scmversion_cmd = _get_status_at_path.*/stable_scmversion_cmd = \"echo ''\"/g" \
-             -e 's/-maybe-dirty//g' "$stamp"
-    else
-      warn "$stamp not found, skipping"
-    fi
-  done
-
-  for bs in \
-    "${ROOT_DIR}/kernel/${DEVICE_MODULES_DIR}/build.sh" \
-    "${ROOT_DIR}/kernel/${DEVICE_MODULES_DIR}/build_abi.sh" \
-    "${ROOT_DIR}/kernel-6.6/${DEVICE_MODULES_DIR}/build.sh" \
-    "${ROOT_DIR}/Kernel-6.6/${DEVICE_MODULES_DIR}/build.sh" \
-    "${ROOT_DIR}/kernel-6.6/build/kernel/kleaf/bazel.sh" \
-    "${ROOT_DIR}/Kernel-6.6/build/kernel/kleaf/bazel.sh"; do
-    if [ -f "$bs" ] && head -n1 "$bs" | grep -q "SPDX"; then
-      log "Fixing shebang order in $bs"
-      tmp="$(mktemp)"
-      {
-        echo "#!/bin/bash"
-        grep -v "^#!/bin/bash" "$bs" || true
-      } > "$tmp"
-      mv "$tmp" "$bs"
-      chmod +x "$bs"
-    fi
-  done
-}
-
-generate_build_config() {
-  local gen_script="${DEVICE_MODULES_DIR}/scripts/gen_build_config.py"
-
-  log "Generating build.config"
-  mkdir -p "${OUT_BASE}/KERNEL_OBJ" "${OUT_BASE}/KLEAF_OBJ"
-
-  # gen_build_config.py derives kernel_dir from the cwd, so it must run from kernel/
-  pushd "${ROOT_DIR}/kernel" >/dev/null
-  [ -f "$gen_script" ] || die "gen_build_config.py not found at $gen_script (pwd=$(pwd))"
-
-  python3 "$gen_script" \
-    --kernel-defconfig mediatek-bazel_defconfig \
-    --kernel-defconfig-overlays "$DEFCONFIG_OVERLAYS" \
-    --kernel-build-config-overlays "" \
-    -m user \
-    -o "${OUT_BASE_REL}/KERNEL_OBJ/build.config"
-  popd >/dev/null
-
-  ok "Generated ${OUT_BASE}/KERNEL_OBJ/build.config"
-  cat "${OUT_BASE}/KERNEL_OBJ/build.config"
-}
-
-run_kernel_build() {
-  local build_sh="./${DEVICE_MODULES_DIR}/build.sh"
-
-  # bazel wrapper must be run from kernel/
-  pushd "${ROOT_DIR}/kernel" >/dev/null
-
-  SOURCE_DATE_EPOCH="$(date +%s)"
-  export DEVICE_MODULES_DIR DEFCONFIG_OVERLAYS SOURCE_DATE_EPOCH
-  export BUILD_CONFIG="${OUT_BASE_REL}/KERNEL_OBJ/build.config"
-  export OUT_DIR="${OUT_BASE_REL}/KLEAF_OBJ"
-  export DIST_DIR="${OUT_BASE_REL}/KLEAF_OBJ/dist"
-  export PROJECT="mgk_64_k66"
-  export MODE="user"
-  export KERNEL_VERSION="kernel-6.6"
-  export KBUILD_BUILD_USER="builder"
-  export KBUILD_BUILD_HOST="github"
-  export BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
-  export SANDBOX=0
-  export BUILD_CONFIG_FRAGMENTS=""
-
-  [ -f "$build_sh" ] || die "build.sh not found at $build_sh"
-  { [ -e tools/bazel ] && [ -e build/kernel/kleaf/bazel.sh ]; } || die "bazel wrapper missing"
-
-  { df -h; free -h; } || true
-
-  # Always run through bash: Samsung's build.sh has SPDX before the shebang
-  log "Starting kernel build (~50 min)"
-  if have stdbuf; then
-    stdbuf -oL -eL bash "$build_sh"
-  else
-    bash "$build_sh"
-  fi
-
-  popd >/dev/null
-  ok "Kernel build finished"
-}
-
-collect_image() {
-  local primary="${OUT_BASE}/KLEAF_OBJ/dist/${DEVICE_MODULES_DIR}/mgk_64_k66_kernel_aarch64.user/Image"
-  local dest="${ROOT_DIR}/Image" src
-
-  log "Collecting Image"
-  if [ -f "$primary" ]; then
-    src="$primary"
-  else
-    warn "Image not found at $primary, searching out/"
-    src="$(find "${ROOT_DIR}/out" -name Image -type f -print -quit 2>/dev/null || true)"
-    [ -n "$src" ] || die "Image not found! Build failed."
-  fi
-
-  cp -v "$src" "$dest"
-  ls -lh "$dest"
-  sha256sum "$dest"
-  ok "تمام! فایل Image در $dest آماده است."
-}
-
-# ---- Main -------------------------------------------------------------------
-
-main() {
-  log "=== A346E Kernel Build Started ($(date)) ==="
-
-  setup_system
-  download_repo_tool
-  sync_aosp_kernel
-  link_prebuilts
-  prepare_workspace
-  patch_stamp
-  generate_build_config
-  run_kernel_build
-  collect_image
-
-  log "=== Build Completed Successfully ==="
-}
-
-trap 'die "Build failed at line $LINENO (exit code $?)"' ERR
-
-main "$@"
+    if ! grep -q 
