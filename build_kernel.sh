@@ -822,6 +822,23 @@ collect_image() {
   ok "تمام! فایل Image در $dest آماده است."
 }
 
+collect_modules() {
+  local dest="${ROOT_DIR}/modules" name src
+  mkdir -p "$dest"
+  for name in thermal_monitor mtk_ppm_v3 mtk_battery_oc_throttling mtk_low_battery_throttling \
+              mtk_core_ctl cpu_isolate_cooling sec_thermistor mtk_gpufreq_wrapper_legacy; do
+    src="$(find "${OUT_BASE}/KLEAF_OBJ/dist" -name "${name}.ko" -type f -print -quit 2>/dev/null || true)"
+    [ -n "$src" ] || src="$(find "${ROOT_DIR}/out" -name "${name}.ko" -type f -print -quit 2>/dev/null || true)"
+    if [ -n "$src" ]; then
+      cp -v "$src" "$dest/"
+    else
+      warn "${name}.ko not found"
+    fi
+  done
+  (cd "$dest" && sha256sum ./*.ko > SHA256SUMS) || true
+  ls -lh "$dest"
+}
+
 main() {
   log "=== A346E Kernel Build Started ($(date)) ==="
 
@@ -834,6 +851,7 @@ main() {
   generate_build_config
   run_kernel_build
   collect_image
+  collect_modules
 
   log "=== Build Completed Successfully ==="
 }
