@@ -317,7 +317,7 @@ index 24510cfde..8c6d27de3 100644
  	int i;
  	int nCoolerId;		/* /< Backlight Cooler ID */
  
-+	return;
++	return 0;
 +
  	/* Get Cooler ID */
  	nCoolerId = *((int *)cdev->devdata);
@@ -407,10 +407,10 @@ index ec8325d62..6687b509d 100644
  	dev->cur_state = state;
  
  	if (state == 1)
-diff --git a/drivers/thermal/thermal_sysfs.c b/drivers/thermal/thermal_sysfs.c
+diff --git a/kernel-6.6/drivers/thermal/thermal_sysfs.c b/kernel-6.6/drivers/thermal/thermal_sysfs.c
 index 17579839f..ff6f8fb83 100644
---- a/drivers/thermal/thermal_sysfs.c
-+++ b/drivers/thermal/thermal_sysfs.c
+--- a/kernel-6.6/drivers/thermal/thermal_sysfs.c
++++ b/kernel-6.6/drivers/thermal/thermal_sysfs.c
 @@ -40,8 +40,14 @@ temp_show(struct device *dev, struct device_attribute *attr, char *buf)
  
  	ret = thermal_zone_get_temp(tz, &temperature);
