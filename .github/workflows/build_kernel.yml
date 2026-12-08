@@ -422,13 +422,6 @@ jobs:
           path: AnyKernel3
           if-no-files-found: error
           compression-level: 6
-      - name: Upload patched modules
-        uses: actions/upload-artifact@v6
-        with:
-          name: ${{ steps.meta.outputs.artifact }}-modules
-          path: modules
-          if-no-files-found: warn
-          compression-level: 6
       - name: Upload build log (only when the build fails)
         if: failure()
         uses: actions/upload-artifact@v6
