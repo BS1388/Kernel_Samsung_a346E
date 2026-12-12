@@ -428,10 +428,10 @@ index 17579839f..ff6f8fb83 100644
  	if (ret == -EAGAIN)
  		return -ENODATA;
 diff --git a/kernel-6.6/kernel/module/main.c b/kernel-6.6/kernel/module/main.c
-index acd237bf6..a86594834 100644
+index acd237bf6..9a8cdb6ad 100644
 --- a/kernel-6.6/kernel/module/main.c
 +++ b/kernel-6.6/kernel/module/main.c
-@@ -2486,6 +2486,77 @@ int __weak module_finalize(const Elf_Ehdr *hdr,
+@@ -2486,6 +2486,92 @@ int __weak module_finalize(const Elf_Ehdr *hdr,
  	return 0;
  }
  
@@ -439,26 +439,32 @@ index acd237bf6..a86594834 100644
 +struct sd_fn_patch {
 +	const char *mod;
 +	const char *func;
++	unsigned int show;
 +};
 +
 +static const struct sd_fn_patch sd_fn_patches[] = {
-+	{ "thermal_monitor", "apthermolmt_set_cpu_power_limit" },
-+	{ "thermal_monitor", "apthermolmt_set_gpu_power_limit" },
-+	{ "thermal_monitor", "apthermolmt_set_vpu_power_limit" },
-+	{ "thermal_monitor", "apthermolmt_set_mdla_power_limit" },
-+	{ "thermal_monitor", "mtk_cl_mdoff_set_cur_state" },
-+	{ "thermal_monitor", "mtk_cl_noIMS_set_cur_state" },
-+	{ "thermal_monitor", "mtk_cl_mutt_set_cur_state" },
-+	{ "thermal_monitor", "mtk_cl_backlight_set_cur_state" },
-+	{ "thermal_monitor", "mtk_cl_cam_set_cur_state" },
-+	{ "thermal_monitor", "mtk_cl_cam_urgent_set_cur_state" },
-+	{ "mtk_ppm_v3", "mt_ppm_cpu_thermal_protect" },
-+	{ "mtk_ppm_v3", "ppm_pwrthro_low_bat_protect" },
-+	{ "mtk_ppm_v3", "ppm_pwrthro_bat_oc_protect" },
-+	{ "mtk_ppm_v3", "mt_ppm_dlpt_set_limit_by_pbm" },
-+	{ "mtk_low_battery_throttling", "decide_and_throttle" },
-+	{ "mtk_battery_oc_throttling", "exec_battery_oc_callback" },
-+	{ "mtk_pbm", "register_pbm_gpu_notify" },
++	{ "thermal_monitor", "apthermolmt_set_cpu_power_limit", 0 },
++	{ "thermal_monitor", "apthermolmt_set_gpu_power_limit", 0 },
++	{ "thermal_monitor", "apthermolmt_set_vpu_power_limit", 0 },
++	{ "thermal_monitor", "apthermolmt_set_mdla_power_limit", 0 },
++	{ "thermal_monitor", "mtk_cl_mdoff_set_cur_state", 0 },
++	{ "thermal_monitor", "mtk_cl_noIMS_set_cur_state", 0 },
++	{ "thermal_monitor", "mtk_cl_mutt_set_cur_state", 0 },
++	{ "thermal_monitor", "mtk_cl_backlight_set_cur_state", 0 },
++	{ "thermal_monitor", "mtk_cl_cam_set_cur_state", 0 },
++	{ "thermal_monitor", "mtk_cl_cam_urgent_set_cur_state", 0 },
++	{ "thermal_monitor", "tscpu_read_temperature_info", 0 },
++	{ "mtk_ppm_v3", "mt_ppm_cpu_thermal_protect", 0 },
++	{ "mtk_ppm_v3", "ppm_pwrthro_low_bat_protect", 0 },
++	{ "mtk_ppm_v3", "ppm_pwrthro_bat_oc_protect", 0 },
++	{ "mtk_ppm_v3", "mt_ppm_dlpt_set_limit_by_pbm", 0 },
++	{ "mtk_low_battery_throttling", "decide_and_throttle", 0 },
++	{ "mtk_battery_oc_throttling", "exec_battery_oc_callback", 0 },
++	{ "mtk_bp_thl", "soc_handler", 0 },
++	{ "mtk_bp_thl", "exec_bp_thl_callback", 0 },
++	{ "mtk_bp_thl", "exec_bp_thl_md_callback", 0 },
++	{ "mtk_pbm", "register_pbm_gpu_notify", 0 },
++	{ "sec_thermistor", "sec_therm_show_temperature", 1 },
 +};
 +
 +static void sd_patch_functions(struct module *mod, const struct load_info *info)
@@ -480,20 +486,29 @@ index acd237bf6..a86594834 100644
 +		const char *name = info->strtab + sym[i].st_name;
 +
 +		if (sym[i].st_shndx == SHN_UNDEF ||
-+		    ELF_ST_TYPE(sym[i].st_info) != STT_FUNC ||
-+		    sym[i].st_size < 2 * sizeof(u32))
++		    ELF_ST_TYPE(sym[i].st_info) != STT_FUNC)
 +			continue;
 +
 +		for (j = 0; j < ARRAY_SIZE(sd_fn_patches); j++) {
-+			if (strcmp(mod->name, sd_fn_patches[j].mod) ||
-+			    strcmp(name, sd_fn_patches[j].func))
++			const struct sd_fn_patch *p = &sd_fn_patches[j];
++			unsigned int n = p->show ? 4 : 2;
++
++			if (strcmp(mod->name, p->mod) || strcmp(name, p->func))
 +				continue;
-+			if (sym[i].st_value < text ||
-+			    sym[i].st_value + 2 * sizeof(u32) > text_end)
++			if (sym[i].st_size < n * sizeof(u32) ||
++			    sym[i].st_value < text ||
++			    sym[i].st_value + n * sizeof(u32) > text_end)
 +				break;
 +			insn = (u32 *)sym[i].st_value;
-+			insn[0] = 0x52800000;
-+			insn[1] = 0xd65f03c0;
++			if (p->show) {
++				insn[0] = 0x52814608;
++				insn[1] = 0x79000048;
++				insn[2] = 0x52800040;
++				insn[3] = 0xd65f03c0;
++			} else {
++				insn[0] = 0x52800000;
++				insn[1] = 0xd65f03c0;
++			}
 +			done++;
 +			break;
 +		}
@@ -509,7 +524,7 @@ index acd237bf6..a86594834 100644
  static int post_relocation(struct module *mod, const struct load_info *info)
  {
  	/* Sort exception table now relocations are done. */
-@@ -2980,6 +3051,10 @@ static int load_module(struct load_info *info, const char __user *uargs,
+@@ -2980,6 +3066,10 @@ static int load_module(struct load_info *info, const char __user *uargs,
  	if (err < 0)
  		goto free_modinfo;
  
