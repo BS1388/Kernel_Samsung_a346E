@@ -1,0 +1,78 @@
+name: Kernel modules
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  modules:
+    name: Kernel modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare source
+        run: bash ci/prepare.sh
+      - uses: ./.github/actions/kleaf-setup
+
+      - name: Build
+        working-directory: src/kernel
+        run: |
+          set -e
+          export DEVICE_MODULES_DIR=kernel_device_modules-6.6
+          export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+          export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
+          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
+          export PROJECT=mgk_64_k66
+          export MODE=user
+          . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
+          tools/bazel --output_user_root="$OUT_DIR" \
+            --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
+            build --config=stamp \
+            --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
+            --experimental_writable_outputs --noenable_bzlmod \
+            --//build/bazel_mgk_rules:kernel_version=6.6 \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user
+
+      - name: Verify AutoFDO
+        run: bash ci/verify-fdo.sh
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
+          artifacts="$PWD/artifacts"
+          mkdir -p "$artifacts/modules"
+          (
+            cd "$dir"
+            find . -name '*.ko' -print0 | tar --null -czf "$artifacts/dist.tar.gz" -T -
+            while IFS= read -r -d '' f; do
+              cp "$f" "$artifacts/modules/kernel-$(basename "$f")"
+            done < <(find . -name '*.ko' -print0)
+          )
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: artifacts/dist.tar.gz
+
+      - name: Release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.release_tag }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "$tag" --notes "A346E kernel build"
+          fi
+          gh release upload "$tag" artifacts/modules/*.ko artifacts/dist.tar.gz --clobber

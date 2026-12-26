@@ -1,0 +1,96 @@
+name: Kernel image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_variant:
+        description: KernelSU variant
+        type: choice
+        options: [NO-ROOT, KSU, KSUN]
+        default: NO-ROOT
+      permissive:
+        description: SELinux permissive
+        type: boolean
+        default: false
+      custom_patches:
+        description: Apply patch/*.patch
+        type: boolean
+        default: false
+  push:
+    branches: [A346E, restructure]
+
+permissions:
+  contents: read
+
+env:
+  KSU_VAR: ${{ inputs.ksu_variant || (github.event_name == 'push' && 'KSUN') || 'NO-ROOT' }}
+  PERMISSIVE: ${{ inputs.permissive || 'false' }}
+  CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
+  AK3_REPO: https://github.com/BS1388/AnyKernel3-a34x.git
+
+jobs:
+  image:
+    name: Kernel image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare source
+        run: bash ci/prepare.sh
+      - uses: ./.github/actions/kleaf-setup
+
+      - name: Build
+        working-directory: src/kernel
+        run: |
+          set -e
+          export DEVICE_MODULES_DIR=kernel_device_modules-6.6
+          export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+          export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
+          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
+          export PROJECT=mgk_64_k66
+          export MODE=user
+          . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
+          tools/bazel --output_user_root="$OUT_DIR" \
+            --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
+            build --config=stamp \
+            --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
+            --experimental_writable_outputs --noenable_bzlmod \
+            --//build/bazel_mgk_rules:kernel_version=6.6 \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user
+
+      - name: Verify AutoFDO
+        run: bash ci/verify-fdo.sh src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
+          mkdir -p artifacts
+          tar -czf artifacts/kernel-image.tar.gz -C "$dir" Image.gz Image.lz4
+          tar -czf artifacts/dist.tar.gz -C "$dir" Image.gz Image.lz4
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-image
+          path: artifacts/kernel-image.tar.gz
+
+      - name: Package AnyKernel3
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "$AK3_REPO" AnyKernel3
+          test -f AnyKernel3/anykernel.sh
+          cp src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image AnyKernel3/
+          rm -rf AnyKernel3/.git AnyKernel3/.github
+
+      - name: Upload AnyKernel3
+        uses: actions/upload-artifact@v7
+        with:
+          name: AnyKernel3-A346E-${{ env.KSU_VAR }}
+          path: AnyKernel3
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: artifacts/dist.tar.gz

@@ -1,0 +1,87 @@
+name: Out-of-tree modules
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  out-of-tree:
+    name: Out-of-tree modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare source
+        run: bash ci/prepare.sh
+      - uses: ./.github/actions/kleaf-setup
+
+      - name: Build
+        working-directory: src/kernel
+        run: |
+          set -e
+          export DEVICE_MODULES_DIR=kernel_device_modules-6.6
+          export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+          export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
+          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
+          export PROJECT=mgk_64_k66
+          export MODE=user
+          . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
+          tools/bazel --output_user_root="$OUT_DIR" \
+            --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
+            build --config=stamp \
+            --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
+            --experimental_writable_outputs --noenable_bzlmod \
+            --//build/bazel_mgk_rules:kernel_version=6.6 \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user/System.map \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_headers \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_uapi_headers
+
+      - name: Verify AutoFDO
+        run: bash ci/verify-fdo.sh
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          base=src/kernel/bazel-bin/kernel_device_modules-6.6
+          kernel="$base/mgk_64_k66_kernel_aarch64.user"
+          mkdir -p artifacts
+          tar -czf artifacts/symvers.tar.gz -C "$kernel" Module.symvers
+          tar -czf artifacts/system-map.tar.gz -C "$kernel" System.map
+          cp "$base/mgk_64_k66_kernel_aarch64.user_headers/kernel-headers.tar.gz" \
+            artifacts/kernel-headers.tar.gz
+          cp "$base/mgk_64_k66_kernel_aarch64.user_uapi_headers/kernel-uapi-headers.tar.gz" \
+            artifacts/kernel-uapi-headers.tar.gz
+          tar -czf artifacts/dist.tar.gz -C artifacts \
+            symvers.tar.gz system-map.tar.gz kernel-headers.tar.gz kernel-uapi-headers.tar.gz
+
+      - name: Upload symvers
+        uses: actions/upload-artifact@v7
+        with:
+          name: symvers
+          path: artifacts/symvers.tar.gz
+
+      - name: Upload System.map
+        uses: actions/upload-artifact@v7
+        with:
+          name: system-map
+          path: artifacts/system-map.tar.gz
+
+      - name: Upload headers
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-headers
+          path: artifacts/kernel-headers.tar.gz
+
+      - name: Upload UAPI headers
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-uapi-headers
+          path: artifacts/kernel-uapi-headers.tar.gz
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: artifacts/dist.tar.gz

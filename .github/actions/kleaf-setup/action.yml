@@ -1,0 +1,148 @@
+name: Kleaf setup
+description: Prepare the Kleaf build environment
+
+runs:
+  using: composite
+  steps:
+    - name: Free disk space
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+          /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+        sudo apt-get clean
+        df -h /
+
+    - name: Cache Clang
+      uses: actions/cache@v6
+      with:
+        path: src/kernel/prebuilts/clang/host/linux-x86
+        key: clang-r510928-main-kernel-build-2024-v1
+
+    - name: Cache toolchains
+      uses: actions/cache@v6
+      with:
+        path: |
+          src/kernel/prebuilts/build-tools
+          src/kernel/prebuilts/kernel-build-tools
+          src/kernel/prebuilts/jdk
+          src/kernel/prebuilts/ndk-r26
+          src/kernel/prebuilts/gcc
+        key: toolchains-main-kernel-build-2024-v1
+
+    - name: Cache repositories
+      uses: actions/cache@v6
+      with:
+        path: |
+          src/external
+          src/build/bazel_common_rules
+          src/system/tools/mkbootimg
+        key: repositories-main-kernel-build-2024-v1
+
+    - name: Install Clang r510928
+      shell: bash
+      run: |
+        set -euo pipefail
+        mirror=https://android.googlesource.com
+        branch=main-kernel-build-2024
+        clang_dir=src/kernel/prebuilts/clang/host/linux-x86
+        archive="$mirror/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/$branch"
+        if [ ! -f "$clang_dir/clang-r510928/bin/clang" ]; then
+          mkdir -p "$clang_dir/clang-r510928"
+          curl -fsSL --retry 5 --retry-delay 5 "$archive/clang-r510928.tar.gz" \
+            | tar -xz -C "$clang_dir/clang-r510928"
+        fi
+        if [ ! -f "$clang_dir/kleaf/BUILD.bazel" ]; then
+          mkdir -p "$clang_dir/kleaf"
+          curl -fsSL --retry 5 --retry-delay 5 "$archive/kleaf.tar.gz" \
+            | tar -xz -C "$clang_dir/kleaf"
+        fi
+
+    - name: Install toolchains
+      shell: bash
+      run: |
+        set -euo pipefail
+        mirror=https://android.googlesource.com
+        branch=main-kernel-build-2024
+        prebuilts=src/kernel/prebuilts
+
+        fetch_archive() {
+          local repo=$1 dest=$2
+          if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+            return
+          fi
+          mkdir -p "$dest"
+          curl -fsSL --retry 5 --retry-delay 5 \
+            "$mirror/$repo/+archive/refs/heads/$branch.tar.gz" \
+            | tar -xz -C "$dest"
+        }
+
+        fetch_tree() {
+          local repo=$1 tree=$2 dest=$3
+          if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+            return
+          fi
+          mkdir -p "$dest"
+          curl -fsSL --retry 5 --retry-delay 5 \
+            "$mirror/$repo/+archive/refs/heads/$branch/$tree.tar.gz" \
+            | tar -xz -C "$dest"
+        }
+
+        fetch_archive platform/prebuilts/build-tools "$prebuilts/build-tools"
+        fetch_archive kernel/prebuilts/build-tools "$prebuilts/kernel-build-tools"
+
+        fetch_tree platform/prebuilts/jdk/jdk11 linux-x86 \
+          "$prebuilts/jdk/jdk11/linux-x86"
+        fetch_tree toolchain/prebuilts/ndk/r26 \
+          toolchains/llvm/prebuilt/linux-x86_64/sysroot \
+          "$prebuilts/ndk-r26/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+
+        gcc_repo=platform/prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8
+        gcc_dir=$prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8
+        fetch_tree "$gcc_repo" x86_64-linux/lib64 "$gcc_dir/x86_64-linux/lib64"
+        fetch_tree "$gcc_repo" lib/gcc/x86_64-linux/4.8.3 \
+          "$gcc_dir/lib/gcc/x86_64-linux/4.8.3"
+        fetch_tree "$gcc_repo" sysroot "$gcc_dir/sysroot"
+        if [ ! -f "$gcc_dir/BUILD.bazel" ]; then
+          curl -fsSL --retry 5 --retry-delay 5 \
+            "$mirror/$gcc_repo/+/refs/heads/$branch/BUILD.bazel?format=TEXT" \
+            | base64 -d > "$gcc_dir/BUILD.bazel"
+        fi
+
+    - name: Install repositories
+      shell: bash
+      run: |
+        set -euo pipefail
+        mirror=https://android.googlesource.com
+        branch=main-kernel-build-2024
+
+        fetch_archive() {
+          local repo=$1 dest=$2
+          if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+            return
+          fi
+          mkdir -p "$dest"
+          curl -fsSL --retry 5 --retry-delay 5 \
+            "$mirror/$repo/+archive/refs/heads/$branch.tar.gz" \
+            | tar -xz -C "$dest"
+        }
+
+        fetch_archive platform/build/bazel_common_rules src/build/bazel_common_rules
+        fetch_archive platform/system/tools/mkbootimg src/system/tools/mkbootimg
+        fetch_archive platform/external/bazel-skylib src/external/bazel-skylib
+        fetch_archive platform/external/bazelbuild-rules_cc src/external/bazelbuild-rules_cc
+        fetch_archive platform/external/bazelbuild-rules_pkg src/external/bazelbuild-rules_pkg
+        fetch_archive platform/external/bazelbuild-rules_python src/external/bazelbuild-rules_python
+        fetch_archive platform/external/libcap src/external/libcap
+        fetch_archive platform/external/libcap-ng src/external/libcap-ng
+        fetch_archive platform/external/python/absl-py src/external/python/absl-py
+
+    - name: Configure
+      shell: bash
+      working-directory: src/kernel
+      run: |
+        python3 kernel_device_modules-6.6/scripts/gen_build_config.py \
+          --kernel-defconfig mediatek-bazel_defconfig \
+          --kernel-defconfig-overlays "mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config" \
+          --kernel-build-config-overlays "" \
+          -m user \
+          -o ../out/target/product/a34x/obj/KERNEL_OBJ/build.config

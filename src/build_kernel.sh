@@ -1,0 +1,15 @@
+#!/bin/bash
+set -e
+
+cd "$(dirname "${BASH_SOURCE[0]}")/kernel"
+python3 kernel_device_modules-6.6/scripts/gen_build_config.py --kernel-defconfig mediatek-bazel_defconfig --kernel-defconfig-overlays "mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config" --kernel-build-config-overlays "" -m user -o ../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+
+export DEVICE_MODULES_DIR="kernel_device_modules-6.6"
+export BUILD_CONFIG="../out/target/product/a34x/obj/KERNEL_OBJ/build.config"
+export OUT_DIR="../out/target/product/a34x/obj/KLEAF_OBJ"
+export DIST_DIR="../out/target/product/a34x/obj/KLEAF_OBJ/dist"
+export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
+export PROJECT="mgk_64_k66"
+export MODE="user"
+
+./kernel_device_modules-6.6/build.sh

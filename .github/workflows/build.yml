@@ -1,0 +1,177 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+      ksu_variant:
+        description: KernelSU variant
+        type: choice
+        options: [NO-ROOT, KSU, KSUN]
+        default: NO-ROOT
+      permissive:
+        description: SELinux permissive
+        type: boolean
+        default: false
+      custom_patches:
+        description: Apply patch/*.patch
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  KSU_VAR: ${{ inputs.ksu_variant || (github.event_name == 'push' && 'KSUN') || 'NO-ROOT' }}
+  PERMISSIVE: ${{ inputs.permissive || 'false' }}
+  CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
+  AK3_REPO: https://github.com/BS1388/AnyKernel3-a34x.git
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare source
+        run: bash ci/prepare.sh
+      - uses: ./.github/actions/kleaf-setup
+
+      - name: Build
+        working-directory: src/kernel
+        run: |
+          set -e
+          export DEVICE_MODULES_DIR=kernel_device_modules-6.6
+          export BUILD_CONFIG=../out/target/product/a34x/obj/KERNEL_OBJ/build.config
+          export OUT_DIR=../out/target/product/a34x/obj/KLEAF_OBJ
+          export DIST_DIR=../out/target/product/a34x/obj/KLEAF_OBJ/dist
+          export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
+          export PROJECT=mgk_64_k66
+          export MODE=user
+          bash kernel_device_modules-6.6/build.sh
+          . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
+          tools/bazel --output_user_root="$OUT_DIR" \
+            --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
+            build --config=stamp \
+            --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
+            --experimental_writable_outputs --noenable_bzlmod \
+            --//build/bazel_mgk_rules:kernel_version=6.6 \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_headers \
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_uapi_headers
+
+      - name: Verify AutoFDO
+        run: bash ci/verify-fdo.sh src/out/target/product/a34x/obj/KLEAF_OBJ/dist/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image
+
+      - name: Package
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          bin=src/kernel/bazel-bin/kernel_device_modules-6.6
+          dist=src/out/target/product/a34x/obj/KLEAF_OBJ/dist/kernel_device_modules-6.6
+          dist_kernel="$dist/mgk_64_k66_kernel_aarch64.user"
+          stage=artifacts/dist
+          work="$PWD"
+          mkdir -p "$stage/kernel" "$stage/kernel-headers" "$stage/out-of-tree" \
+            "$stage/kernel-modules" "$stage/device-modules" "$stage/vendor-modules" \
+            artifacts/assets artifacts/stage-symvers
+
+          cp "$dist_kernel/Image" "$dist_kernel/Image.gz" "$dist_kernel/Image.lz4" \
+            "$dist_kernel/System.map" "$dist_kernel/modules.builtin" \
+            "$dist_kernel/modules.builtin.modinfo" "$dist_kernel/vmlinux" \
+            "$dist_kernel/vmlinux.symvers" "$stage/kernel/"
+          cp "$bin/mgk_64_k66_kernel_aarch64.user_headers/kernel-headers.tar.gz" \
+            "$bin/mgk_64_k66_kernel_aarch64.user_uapi_headers/kernel-uapi-headers.tar.gz" \
+            "$stage/kernel-headers/"
+          cp "$bin/mgk_64_k66_kernel_aarch64.user/Module.symvers" \
+            "$bin/mgk_64_k66_kernel_aarch64.user/System.map" "$stage/out-of-tree/"
+
+          (
+            cd "$dist_kernel"
+            find . -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/kernel-modules"
+          )
+          (
+            cd "$bin/mgk_64_k66_modules.user"
+            find . -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/device-modules"
+          )
+
+          (cd "$stage/device-modules" && find . -name '*.ko' -printf '%f\n' | sort -u) > /tmp/device-modules.txt
+          for f in "$dist/mgk_64_k66_customer_modules_install.user"/*.ko; do
+            name=$(basename "$f")
+            if ! grep -qxF "$name" /tmp/device-modules.txt; then
+              cp "$f" "$stage/vendor-modules/$name"
+            fi
+          done
+
+          tar -czf artifacts/assets/kernel-image.tar.gz -C "$stage/kernel" Image Image.gz Image.lz4
+          tar -czf artifacts/assets/vmlinux.tar.gz -C "$stage/kernel" vmlinux
+          tar -czf artifacts/assets/system-map.tar.gz -C "$stage/kernel" System.map
+          cp "$stage/out-of-tree/Module.symvers" "$stage/kernel/vmlinux.symvers" artifacts/stage-symvers/
+          tar -czf artifacts/assets/symvers.tar.gz -C artifacts/stage-symvers Module.symvers vmlinux.symvers
+          cp "$stage/kernel-headers/kernel-headers.tar.gz" artifacts/assets/kernel-headers.tar.gz
+          cp "$stage/kernel-headers/kernel-uapi-headers.tar.gz" artifacts/assets/kernel-uapi-headers.tar.gz
+          tar -czf artifacts/assets/kernel-modules.tar.gz -C "$stage/kernel-modules" .
+          tar -czf artifacts/assets/device-modules.tar.gz -C "$stage/device-modules" .
+          tar -czf artifacts/assets/vendor-modules.tar.gz -C "$stage/vendor-modules" .
+
+          kc=$(find "$stage/kernel-modules" -name '*.ko' | wc -l | tr -d ' ')
+          dc=$(find "$stage/device-modules" -name '*.ko' | wc -l | tr -d ' ')
+          vc=$(find "$stage/vendor-modules" -name '*.ko' | wc -l | tr -d ' ')
+          total=$((kc + dc + vc))
+
+          tar -czf artifacts/dist.tar.gz -C "$stage" .
+
+          cat > release-notes.md <<EOF
+          # SM-A346E kernel
+
+          Samsung Galaxy A34 5G, Linux $(make -s -C src/kernel-6.6 kernelversion). KernelSU: $KSU_VAR, permissive: $PERMISSIVE, extra patches: $CUSTOM_PATCH.
+
+          ## Build
+
+          - Device: SM-A346E
+          - Project: mgk_64_k66
+          - Mode: user
+          - Compiler: Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5)
+          - Workflow run: $RUN_URL
+
+          ## Downloads
+
+          - kernel-image.tar.gz - Image, Image.gz, Image.lz4
+          - vmlinux.tar.gz - vmlinux
+          - system-map.tar.gz - System.map
+          - symvers.tar.gz - Module.symvers, vmlinux.symvers
+          - kernel-headers.tar.gz - kernel headers
+          - kernel-uapi-headers.tar.gz - UAPI headers
+          - kernel-modules.tar.gz - $kc kernel modules
+          - device-modules.tar.gz - $dc device modules
+          - vendor-modules.tar.gz - $vc vendor modules
+          - dist.tar.gz - complete build output
+
+          ## Contents
+
+          - Kernel image: Image, Image.gz, Image.lz4
+          - Kernel outputs: System.map, Module.symvers, modules.builtin, modules.builtin.modinfo, vmlinux, vmlinux.symvers
+          - Headers: kernel-headers.tar.gz, kernel-uapi-headers.tar.gz
+          - Kernel modules: $kc
+          - Device modules: $dc
+          - Vendor modules: $vc
+          - Total modules: $total
+          EOF
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          title="A346E $tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$title" --notes-file release-notes.md
+          else
+            gh release create "$tag" --title "$title" --notes-file release-notes.md
+          fi
+          gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.tar.gz --clobber

@@ -1,0 +1,17 @@
+*.zip
+
+dist/
+out/
+out-cold/
+logs/
+.build-gen/
+
+__pycache__/
+*.tmp
+.tools/
+backup/
+
+src/build/
+src/external/
+src/system/
+src/kernel/prebuilts

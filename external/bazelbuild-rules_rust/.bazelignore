@@ -1,6 +1,0 @@
-bzlmod
-docs
-examples
-crate_universe/private/bootstrap
-test/cc_common_link
-test/no_std
