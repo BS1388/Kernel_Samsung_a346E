@@ -386,10 +386,15 @@ static int mtk_compr_offload_open(struct snd_soc_component *component,
 		dsp = (struct mtk_base_dsp *)get_dsp_base();
 		pr_debug("get_dsp_base again\n");
 	}
+	if (!dsp) {
+		ret = -ENODEV;
+		goto err_open;
+	}
 
 	if (offload_buffer_size < 131072) { // 128K
 		pr_debug("%s err offload_buffer_size = %u\n", __func__, offload_buffer_size);
-		return -1;
+		ret = -EINVAL;
+		goto err_open;
 	}
 
 	/* gen pool related */
@@ -411,7 +416,7 @@ static int mtk_compr_offload_open(struct snd_soc_component *component,
 
 		if (ret < 0) {
 			pr_debug("%s err\n", __func__);
-			return -1;
+			goto err_open;
 		}
 		pr_debug("gen_pool_avail = %zu poolsize = %zu\n",
 			 gen_pool_avail(
@@ -423,6 +428,25 @@ static int mtk_compr_offload_open(struct snd_soc_component *component,
 	afe_offload_service.vp_sync_support = adsp_task_get_latency_support();
 
 	return 0;
+
+err_open:
+	spin_lock(&offload_lock);
+	offload_stream = NULL;
+	spin_unlock(&offload_lock);
+#if IS_ENABLED(CONFIG_MTK_SLBC) && !IS_ENABLED(CONFIG_ADSP_SLB_LEGACY)
+	if (slc_sign) {
+		mutex_lock(&slc_mutex);
+		if (get_slc_counter() == 1)
+			release_slc(ID);
+		if (get_slc_counter() > 0)
+			set_slc_counter(0);
+		mutex_unlock(&slc_mutex);
+	}
+#endif
+#ifdef use_wake_lock
+	mtk_compr_offload_int_wakelock(false);
+#endif
+	return ret;
 }
 
 static int mtk_afe_dloffload_probe(struct snd_soc_component *component)
@@ -463,6 +487,10 @@ static int mtk_compr_offload_free(struct snd_soc_component *component,
 	}
 
 	offloadservice_setwriteblocked(false);
+
+	spin_lock(&offload_lock);
+	offload_stream = NULL;
+	spin_unlock(&offload_lock);
 
 	if (dsp)
 		mtk_adsp_genpool_free_sharemem_ring(&dsp->dsp_mem[ID], ID);
@@ -1155,15 +1183,16 @@ int offload_vp_function(void *data)
 }
 
 // initialize one thread at a time.
-static int offload_init_thread(struct task_struct *kth)
+static int offload_init_thread(struct task_struct **kth)
 {
-	kth = kthread_create(offload_vp_function, NULL, "offload_work_thread");
+	*kth = kthread_create(offload_vp_function, NULL, "offload_work_thread");
 
-	if (kth != NULL) {
-		wake_up_process(kth);
+	if (!IS_ERR(*kth)) {
+		wake_up_process(*kth);
 		pr_info("offload_work_thread is running\n");
 	} else {
-		pr_info("offload_work_thread could not be created\n");
+		pr_info("offload_work_thread could not be created: %ld\n", PTR_ERR(*kth));
+		*kth = NULL;
 		return -1;
 	}
 	return 0;
@@ -1184,7 +1213,7 @@ static int mtk_offload_init(void)
 	mutex_init(&afe_offload_service.ts_lock);
 
 	init_waitqueue_head(&afe_offload_service.offload_wq);
-	offload_init_thread(afe_offload_service.offload_thread_task);
+	offload_init_thread(&afe_offload_service.offload_thread_task);
 
 	init_waitqueue_head(&afe_offload_service.ts_wq);
 	return 0;

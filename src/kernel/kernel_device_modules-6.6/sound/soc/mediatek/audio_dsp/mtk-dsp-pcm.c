@@ -234,17 +234,18 @@ static int dsp_pcm_dev_probe(struct platform_device *pdev)
 			pdev->dev.of_node->name, pdev->dev.of_node->full_name);
 	}
 
+	set_ipi_recv_private((void *)dsp);
+	set_dsp_base((void *)dsp);
+
 	ret = snd_soc_register_component(&pdev->dev,
 					 &mtk_dsp_pcm_platform,
 					 dsp->dai_drivers,
 					 dsp->num_dai_drivers);
 	if (ret) {
 		dev_info(&pdev->dev, "%s() err_platform: %d\n", __func__, ret);
-		goto err_platform;
+		goto err_register;
 	}
 
-	set_ipi_recv_private((void *)dsp);
-	set_dsp_base((void *)dsp);
 	dsp_pcm_taskattr_init(pdev);
 
 	ret = init_mtk_adsp_dram_segment();
@@ -273,9 +274,15 @@ static int dsp_pcm_dev_probe(struct platform_device *pdev)
 	}
 
 	mtk_audio_register_notify();
+	return 0;
 
 err_platform:
-	return 0;
+	snd_soc_unregister_component(&pdev->dev);
+err_register:
+	set_ipi_recv_private(NULL);
+	set_dsp_base(NULL);
+	pm_runtime_disable(&pdev->dev);
+	return ret;
 }
 
 static const struct of_device_id dsp_pcm_dt_match[] = {

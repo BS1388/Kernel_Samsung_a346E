@@ -233,7 +233,7 @@ static struct vib_info_platform_data *vib_info_get_pdata(struct platform_device 
 
 	pdata->haptic_intensities_steps = of_property_count_elems_of_size(dn,
 			"samsung,haptic_intensities", sizeof(u32));
-	if (pdata->intensities_steps < 0) {
+	if (pdata->haptic_intensities_steps < 0) {
 		dev_err(dev, "%s error.haptic_intensities.of_property_count_elems_of_size\n",
 			__func__);
 		goto err1;
@@ -350,7 +350,7 @@ static int vib_info_remove(struct platform_device *pdev)
 
 	pdata = pdev->dev.platform_data;
 
-	sysfs_remove_group(&pdev->dev.kobj, &vib_info_attr_group);
+	sysfs_remove_group(&ddata->virtual_dev->kobj, &vib_info_attr_group);
 	device_destroy(ddata->vib_info_class, MKDEV(0, 0));
 	class_destroy(ddata->vib_info_class);
 	if (pdata) {

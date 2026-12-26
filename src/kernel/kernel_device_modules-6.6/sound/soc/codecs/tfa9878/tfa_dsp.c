@@ -159,14 +159,15 @@ int tfa_irq_clear(struct tfa_device *tfa, int bit)
  */
 int tfa_irq_get(struct tfa_device *tfa, int bit)
 {
-	uint16_t value;
+	uint16_t value = 0;
 	int reg, mask;
 
 	if (bit < tfa->irq_max) {
 		/* only this bit */
 		reg = TFA98XX_INTERRUPT_OUT_REG1 + (bit >> 4);
 		mask = 1 << (bit & 0x0f);
-		tfa_reg_read(tfa, (unsigned char)reg, &value);
+		if (tfa_reg_read(tfa, (unsigned char)reg, &value) != TFA98XX_ERROR_OK)
+			return 0;
 	} else {
 		return TFA_ERROR;
 	}
@@ -179,7 +180,7 @@ int tfa_irq_get(struct tfa_device *tfa, int bit)
  */
 int tfa_irq_ena(struct tfa_device *tfa, int bit, int state)
 {
-	uint16_t value, new_value;
+	uint16_t value = 0, new_value;
 	int reg = 0, mask;
 
 	/* */
@@ -199,7 +200,8 @@ int tfa_irq_ena(struct tfa_device *tfa, int bit, int state)
 		/* only this bit */
 		reg = TFA98XX_INTERRUPT_ENABLE_REG1 + (bit >> 4);
 		mask = 1 << (bit & 0x0f);
-		tfa_reg_read(tfa, (unsigned char)reg, &value);
+		if (tfa_reg_read(tfa, (unsigned char)reg, &value) != TFA98XX_ERROR_OK)
+			return TFA_ERROR;
 		if (state) /* set */
 			new_value = (uint16_t)(value | mask);
 		else /* clear */
@@ -258,7 +260,7 @@ int tfa_irq_unmask(struct tfa_device *tfa)
  */
 int tfa_irq_set_pol(struct tfa_device *tfa, int bit, int state)
 {
-	uint16_t value, new_value;
+	uint16_t value = 0, new_value;
 	int reg = 0, mask;
 
 	if (bit == tfa->irq_all) {
@@ -274,7 +276,8 @@ int tfa_irq_set_pol(struct tfa_device *tfa, int bit, int state)
 		/* only this bit */
 		reg = TFA98XX_STATUS_POLARITY_REG1 + (bit >> 4);
 		mask = 1 << (bit & 0x0f);
-		tfa_reg_read(tfa, (unsigned char)reg, &value);
+		if (tfa_reg_read(tfa, (unsigned char)reg, &value) != TFA98XX_ERROR_OK)
+			return TFA_ERROR;
 		if (state) /* Active High */
 			new_value = (uint16_t)(value | mask);
 		else /* Active Low */

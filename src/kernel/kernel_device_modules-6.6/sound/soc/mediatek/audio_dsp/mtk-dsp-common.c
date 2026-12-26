@@ -618,6 +618,11 @@ void mtk_dsp_pcm_ipi_recv(struct ipi_msg_t *ipi_msg)
 		return;
 	}
 
+	if (!dsp) {
+		pr_info("%s dsp == NULL\n", __func__);
+		return;
+	}
+
 	if (!is_audio_task_dsp_ready(ipi_msg->task_scene)) {
 		pr_info("%s(), is_adsp_ready send false\n", __func__);
 		return;
@@ -676,10 +681,10 @@ static struct notifier_block mtk_audio_dsp_notifier = {
 
 int mtk_audio_register_notify(void)
 {
+	init_waitqueue_head(&waitq);
 #if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	adsp_register_notify(&mtk_audio_dsp_notifier);
 #endif
-	init_waitqueue_head(&waitq);
 	return 0;
 }
 

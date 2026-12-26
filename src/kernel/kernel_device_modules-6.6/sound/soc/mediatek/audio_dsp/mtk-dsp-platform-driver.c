@@ -924,43 +924,61 @@ snd_pcm_uframes_t mtk_dsphw_pcm_pointer
 static void mtk_dsp_dl_handler(struct mtk_base_dsp *dsp,
 			       struct ipi_msg_t *ipi_msg, int id)
 {
-	if (dsp->dsp_mem[id].substream == NULL) {
+	spinlock_t *ringbuf_lock = &dsp->dsp_mem[id].ringbuf_lock;
+	struct snd_pcm_substream *substream;
+	unsigned long flags;
+
+	spin_lock_irqsave(ringbuf_lock, flags);
+	substream = dsp->dsp_mem[id].substream;
+	if (!substream || !substream->runtime) {
+		spin_unlock_irqrestore(ringbuf_lock, flags);
 		pr_info("%s = substream == NULL\n", __func__);
-		goto DSP_IRQ_HANDLER_ERR;
+		return;
 	}
 
-	if (!snd_pcm_running(dsp->dsp_mem[id].substream)) {
-		pr_info("%s = state[%d]\n", __func__,
-			 dsp->dsp_mem[id].substream->runtime->status->state);
-		goto DSP_IRQ_HANDLER_ERR;
+	if (!snd_pcm_running(substream)) {
+		int state = substream->runtime->status->state;
+
+		spin_unlock_irqrestore(ringbuf_lock, flags);
+		pr_info("%s = state[%d]\n", __func__, state);
+		return;
 	}
+	spin_unlock_irqrestore(ringbuf_lock, flags);
 
 	/* notify subsream */
-	snd_pcm_period_elapsed(dsp->dsp_mem[id].substream);
-DSP_IRQ_HANDLER_ERR:
-	return;
+	snd_pcm_period_elapsed(substream);
 }
 
 static bool mtk_dsp_check_exception(struct mtk_base_dsp *dsp,
 				    struct ipi_msg_t *ipi_msg, int id)
 {
 	const char *task_name = get_str_by_dsp_dai_id(id);
+	spinlock_t *ringbuf_lock;
+	struct snd_pcm_substream *substream;
+	unsigned long flags;
 
 	if (id < 0 || id >= AUDIO_TASK_DAI_NUM)
 		return false;
 
-	if (!dsp->dsp_mem[id].substream) {
+	ringbuf_lock = &dsp->dsp_mem[id].ringbuf_lock;
+	spin_lock_irqsave(ringbuf_lock, flags);
+	substream = dsp->dsp_mem[id].substream;
+	if (!substream || !substream->runtime) {
+		spin_unlock_irqrestore(ringbuf_lock, flags);
 		pr_info_ratelimited("%s() %s substream NULL\n",
 				    __func__, task_name);
 		return false;
 	}
 
-	if (!snd_pcm_running(dsp->dsp_mem[id].substream)) {
+	if (!snd_pcm_running(substream)) {
+		int state = substream->runtime->status->state;
+
+		spin_unlock_irqrestore(ringbuf_lock, flags);
 		pr_info_ratelimited("%s() %s state[%d]\n",
-			__func__, task_name,
-			dsp->dsp_mem[id].substream->runtime->status->state);
+			__func__, task_name, state);
 		return false;
 	}
+	spin_unlock_irqrestore(ringbuf_lock, flags);
 
 	if (ipi_msg)
 		trace_mtk_dsp_check_exception(ipi_msg->param1, ipi_msg->param2,
@@ -969,12 +987,16 @@ static bool mtk_dsp_check_exception(struct mtk_base_dsp *dsp,
 	/* adsp reset message */
 	if (ipi_msg && ipi_msg->param2 == ADSP_DL_CONSUME_RESET) {
 		pr_info("%s() %s adsp reset\n", __func__, task_name);
+		spin_lock_irqsave(ringbuf_lock, flags);
 		RingBuf_Reset(&dsp->dsp_mem[id].ring_buf);
 		dsp->dsp_mem[id].underflowed = true;
+		substream = dsp->dsp_mem[id].substream;
+		spin_unlock_irqrestore(ringbuf_lock, flags);
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_VHOST_ADSP)
 		guest_adsp_irq_notify(0, get_dspscene_by_dspdaiid(id), 1);
 #else
-		snd_pcm_period_elapsed(dsp->dsp_mem[id].substream);
+		if (substream)
+			snd_pcm_period_elapsed(substream);
 #endif
 		return true;
 	}
@@ -982,11 +1004,15 @@ static bool mtk_dsp_check_exception(struct mtk_base_dsp *dsp,
 	/* adsp underflow message */
 	if (ipi_msg && ipi_msg->param2 == ADSP_DL_CONSUME_UNDERFLOW) {
 		pr_info("%s() %s adsp underflow\n", __func__, task_name);
+		spin_lock_irqsave(ringbuf_lock, flags);
 		dsp->dsp_mem[id].underflowed = true;
+		substream = dsp->dsp_mem[id].substream;
+		spin_unlock_irqrestore(ringbuf_lock, flags);
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_VHOST_ADSP)
 		guest_adsp_irq_notify(0, get_dspscene_by_dspdaiid(id), 1);
 #else
-		snd_pcm_period_elapsed(dsp->dsp_mem[id].substream);
+		if (substream)
+			snd_pcm_period_elapsed(substream);
 #endif
 		return true;
 	}
@@ -1003,21 +1029,22 @@ static void mtk_dsp_dl_consume_handler(struct mtk_base_dsp *dsp,
 	struct snd_pcm_substream *substream;
 	unsigned long flags = 0;
 	struct RingBuf *ring_buf;
+	bool use_payload;
 
-	if (!dsp->dsp_mem[id].substream) {
-		return;
-	}
-
-	if (!snd_pcm_running(dsp->dsp_mem[id].substream)) {
-		return;
-	}
-
+	spin_lock_irqsave(ringbuf_lock, flags);
 	substream = dsp->dsp_mem[id].substream;
+	if (!substream || !substream->runtime || !snd_pcm_running(substream)) {
+		spin_unlock_irqrestore(ringbuf_lock, flags);
+		return;
+	}
+	use_payload = (substream->runtime->stop_threshold > substream->runtime->start_threshold) &&
+		      ipi_msg && (ipi_msg->data_type == AUDIO_IPI_PAYLOAD);
+	spin_unlock_irqrestore(ringbuf_lock, flags);
+
 	ring_buf = &dsp_mem->ring_buf;
 
 	// handle for no restart pcm, copy audio_hw_buffer from msg payload, others from share mem
-	if ((substream->runtime->stop_threshold > substream->runtime->start_threshold) &&
-	    ipi_msg && (ipi_msg->data_type == AUDIO_IPI_PAYLOAD)) {
+	if (use_payload) {
 		memcpy((void *)&dsp_mem->adsp_work_buf, ipi_msg->payload,
 		       sizeof(struct audio_hw_buffer));
 	} else {
@@ -1027,6 +1054,11 @@ static void mtk_dsp_dl_consume_handler(struct mtk_base_dsp *dsp,
 	}
 
 	spin_lock_irqsave(ringbuf_lock, flags);
+	substream = dsp->dsp_mem[id].substream;
+	if (!substream) {
+		spin_unlock_irqrestore(ringbuf_lock, flags);
+		return;
+	}
 	dsp->dsp_mem[id].adsp_buf.aud_buffer.buf_bridge.pRead =
 		dsp->dsp_mem[id].adsp_work_buf.aud_buffer.buf_bridge.pRead;
 #ifdef DEBUG_VERBOSE_IRQ
@@ -1052,7 +1084,7 @@ static void mtk_dsp_dl_consume_handler(struct mtk_base_dsp *dsp,
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_VHOST_ADSP)
 	guest_adsp_irq_notify(0, get_dspscene_by_dspdaiid(id), 0);
 #else
-	snd_pcm_period_elapsed(dsp->dsp_mem[id].substream);
+	snd_pcm_period_elapsed(substream);
 #endif
 	irq_log_store();
 }
@@ -1061,38 +1093,40 @@ static void mtk_dsp_ul_handler(struct mtk_base_dsp *dsp,
 			       struct ipi_msg_t *ipi_msg, int id)
 {
 	struct mtk_base_dsp_mem *dsp_mem = &dsp->dsp_mem[id];
+	struct snd_pcm_substream *substream;
 	void *ipi_audio_buf;
 	unsigned long flags;
 	spinlock_t *ringbuf_lock = &dsp->dsp_mem[id].ringbuf_lock;
 
-	if (!dsp->dsp_mem[id].substream) {
+	spin_lock_irqsave(ringbuf_lock, flags);
+	substream = dsp->dsp_mem[id].substream;
+	if (!substream || !substream->runtime) {
+		spin_unlock_irqrestore(ringbuf_lock, flags);
 		pr_info("%s substream NULL\n", __func__);
 		return;
 	}
 
+	if (!snd_pcm_running(substream) ||
+	    substream->runtime->status->state != SNDRV_PCM_STATE_RUNNING) {
+		int state = substream->runtime->status->state;
 
-	if (!snd_pcm_running(dsp->dsp_mem[id].substream)) {
-		pr_info("%s = state[%d]\n", __func__,
-			 dsp->dsp_mem[id].substream->runtime->status->state);
-		goto DSP_IRQ_HANDLER_ERR;
+		spin_unlock_irqrestore(ringbuf_lock, flags);
+		pr_info("%s = state[%d]\n", __func__, state);
+		return;
 	}
-
-	if (dsp->dsp_mem[id].substream->runtime->status->state
-	    != SNDRV_PCM_STATE_RUNNING) {
-		pr_info("%s = state[%d]\n", __func__,
-			 dsp->dsp_mem[id].substream->runtime->status->state);
-		goto DSP_IRQ_HANDLER_ERR;
-	}
+	spin_unlock_irqrestore(ringbuf_lock, flags);
 
 	if (ipi_msg && ipi_msg->param2 == ADSP_UL_READ_RESET) {
 		spin_lock_irqsave(ringbuf_lock, flags);
 		RingBuf_Reset(&dsp->dsp_mem[id].ring_buf);
 		/* set buf size full to trigger pcm_read */
 		dsp->dsp_mem[id].ring_buf.datacount = dsp->dsp_mem[id].ring_buf.bufLen;
+		substream = dsp->dsp_mem[id].substream;
 		spin_unlock_irqrestore(ringbuf_lock, flags);
 		pr_info("%s reset UL\n", __func__);
-		snd_pcm_period_elapsed(dsp->dsp_mem[id].substream);
-		goto DSP_IRQ_HANDLER_ERR;
+		if (substream)
+			snd_pcm_period_elapsed(substream);
+		return;
 	}
 
 	/* upadte for write index*/
@@ -1101,6 +1135,12 @@ static void mtk_dsp_ul_handler(struct mtk_base_dsp *dsp,
 	memcpy((void *)&dsp_mem->adsp_work_buf, (void *)ipi_audio_buf,
 	       sizeof(struct audio_hw_buffer));
 
+	spin_lock_irqsave(ringbuf_lock, flags);
+	substream = dsp->dsp_mem[id].substream;
+	if (!substream) {
+		spin_unlock_irqrestore(ringbuf_lock, flags);
+		return;
+	}
 	dsp_mem->adsp_buf.aud_buffer.buf_bridge.pWrite =
 		(dsp_mem->adsp_work_buf.aud_buffer.buf_bridge.pWrite);
 #ifdef DEBUG_VERBOSE
@@ -1110,7 +1150,6 @@ static void mtk_dsp_ul_handler(struct mtk_base_dsp *dsp,
 			   &dsp_mem->adsp_buf.aud_buffer.buf_bridge);
 #endif
 
-	spin_lock_irqsave(ringbuf_lock, flags);
 	sync_ringbuf_writeidx(&dsp_mem->ring_buf,
 			      &dsp_mem->adsp_buf.aud_buffer.buf_bridge);
 	spin_unlock_irqrestore(ringbuf_lock, flags);
@@ -1123,10 +1162,8 @@ static void mtk_dsp_ul_handler(struct mtk_base_dsp *dsp,
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_VHOST_ADSP)
 	guest_adsp_irq_notify(1, get_dspscene_by_dspdaiid(id), 0);
 #else
-	snd_pcm_period_elapsed(dsp->dsp_mem[id].substream);
+	snd_pcm_period_elapsed(substream);
 #endif
-DSP_IRQ_HANDLER_ERR:
-	return;
 }
 
 
@@ -1230,6 +1267,16 @@ RETRY:
 			retry_flag = true;
 			goto RETRY;
 		} else {
+#if IS_ENABLED(CONFIG_MTK_SLBC) && !IS_ENABLED(CONFIG_ADSP_SLB_LEGACY)
+			if (slc_sign && (id == AUDIO_TASK_VOIP_ID || id == AUDIO_TASK_DEEPBUFFER_ID)) {
+				mutex_lock(&slc_mutex);
+				if (get_slc_counter() == 1)
+					release_slc(id);
+				if (get_slc_counter() > 0)
+					set_slc_counter(0);
+				mutex_unlock(&slc_mutex);
+			}
+#endif
 			mtk_dsp_deregister_feature(dsp_feature_id);
 			goto END;
 		}
@@ -1238,8 +1285,14 @@ RETRY:
 	/* set the wait_for_avail to 2 sec*/
 	substream->wait_time = msecs_to_jiffies(2 * 1000);
 
-	dsp->dsp_mem[id].substream = substream;
-	dsp->dsp_mem[id].underflowed = 0;
+	{
+		unsigned long flags;
+
+		spin_lock_irqsave(&dsp->dsp_mem[id].ringbuf_lock, flags);
+		dsp->dsp_mem[id].substream = substream;
+		dsp->dsp_mem[id].underflowed = 0;
+		spin_unlock_irqrestore(&dsp->dsp_mem[id].ringbuf_lock, flags);
+	}
 
 END:
 	pr_info("%s(), %s(%d) ret[%d] retry[%d]\n", __func__,
@@ -1257,11 +1310,15 @@ static int mtk_dsp_pcm_close(struct snd_soc_component *component,
 	int id = cpu_dai->id;
 	int dsp_feature_id = get_featureid_by_dsp_daiid(id);
 	const char *task_name = get_str_by_dsp_dai_id(id);
+	unsigned long flags;
 #if IS_ENABLED(CONFIG_MTK_SLBC) && !IS_ENABLED(CONFIG_ADSP_SLB_LEGACY)
 	int slc_sign = get_dsp_task_attr(id, ADSP_TASK_ATTR_ADSP_SLC_SIGN);
 #endif
 
 	pr_info("%s() %s\n", __func__, task_name);
+	spin_lock_irqsave(&dsp->dsp_mem[id].ringbuf_lock, flags);
+	dsp->dsp_mem[id].substream = NULL;
+	spin_unlock_irqrestore(&dsp->dsp_mem[id].ringbuf_lock, flags);
 #if IS_ENABLED(CONFIG_MTK_SLBC) && !IS_ENABLED(CONFIG_ADSP_SLB_LEGACY)
 	if (slc_sign && (id == AUDIO_TASK_VOIP_ID || id == AUDIO_TASK_DEEPBUFFER_ID)){
 		mutex_lock(&slc_mutex);
@@ -1281,8 +1338,6 @@ static int mtk_dsp_pcm_close(struct snd_soc_component *component,
 		pr_info("%s ret[%d]\n", __func__, ret);
 
 	mtk_dsp_deregister_feature(dsp_feature_id);
-
-	dsp->dsp_mem[id].substream = NULL;
 
 	return ret;
 }
@@ -1339,7 +1394,7 @@ static int mtk_dsp_pcm_hw_params(struct snd_soc_component *component,
 	/* gen pool related */
 	dsp_mem->gen_pool_buffer = mtk_get_adsp_dram_gen_pool(AUDIO_DSP_AFE_SHARE_MEM_ID);
 	if (!dsp_mem->gen_pool_buffer)
-		goto error;
+		goto err_dram;
 
 	/* if already allocate , free it.*/
 	if (substream->dma_buffer.area) {
@@ -1351,14 +1406,14 @@ static int mtk_dsp_pcm_hw_params(struct snd_soc_component *component,
 	ret = mtk_adsp_genpool_allocate_sharemem_ring(dsp_mem, params_buffer_bytes(params), id);
 	if (ret < 0) {
 		pr_warn("%s err\n", __func__);
-		return ret;
+		goto err_dram;
 	}
 
 	/* allocate copy buffer */
 	ret = mtk_dsp_manage_copybuf(true, &dsp->dsp_mem[id], params_buffer_bytes(params));
 	if (ret) {
 		pr_info("%s ret = %d\n", __func__, ret);
-		return -1;
+		goto err_ring;
 	}
 
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_VHOST_ADSP)
@@ -1401,8 +1456,14 @@ static int mtk_dsp_pcm_hw_params(struct snd_soc_component *component,
 			 (char *)&dsp_mem->msg_atod_share_buf.phy_addr);
 	return ret;
 error:
+	mtk_dsp_manage_copybuf(false, &dsp->dsp_mem[id], 0);
+	release_snd_dmabuffer(&substream->dma_buffer);
+err_ring:
+	mtk_adsp_genpool_free_sharemem_ring(dsp_mem, id);
+err_dram:
+	dsp->release_dram_resource(dsp->dev);
 	pr_err("%s err\n", __func__);
-	return -1;
+	return ret < 0 ? ret : -1;
 }
 
 static int mtk_dsp_pcm_hw_free(struct snd_soc_component *component,
@@ -1756,66 +1817,71 @@ void audio_irq_handler(int irq, void *data, int core_id)
 	}
 
 	/* using semaphore to sync ap <=> adsp */
-	if (get_adsp_semaphore(SEMA_AUDIO))
-		pr_info("%s get semaphore fail\n", __func__);
+	{
+		bool got_sema = (get_adsp_semaphore(SEMA_AUDIO) == 0);
+
+		if (!got_sema)
+			pr_info("%s get semaphore fail\n", __func__);
 
 #if IS_ENABLED(CONFIG_SND_SOC_MTK_AUTO_AUDIO_DSP)
-	pdtoa = (unsigned long long *)&dsp->core_share_mem.ap_adsp_core_mem[core_id]->dtoa_flag;
+		pdtoa = (unsigned long long *)&dsp->core_share_mem.ap_adsp_core_mem[core_id]->dtoa_flag;
 #else
-	pdtoa = (unsigned long *)
-		&dsp->core_share_mem.ap_adsp_core_mem[core_id]->dtoa_flag;
+		pdtoa = (unsigned long *)
+			&dsp->core_share_mem.ap_adsp_core_mem[core_id]->dtoa_flag;
 #endif
-	loop_count = DSP_IRQ_LOOP_COUNT;
+		loop_count = DSP_IRQ_LOOP_COUNT;
 
-	/* rmb() ensure pdtoa read correct dram data */
-	rmb();
-
-	do {
-		/* valid bits */
-#if IS_ENABLED(CONFIG_SND_SOC_MTK_AUTO_AUDIO_DSP)
-		task_value = fls64(*pdtoa);
-#else
-		task_value = fls(*pdtoa);
-#endif
-
-		/* rmb() ensure task_value read dram(pdtoa) after fls */
+		/* rmb() ensure pdtoa read correct dram data */
 		rmb();
 
-		if (task_value) {
-			dsp_scene = task_value - 1;
-			task_id = get_dspdaiid_by_dspscene(dsp_scene);
-#ifdef DEBUG_VERBOSE_IRQ
-			pr_info("+%s flag[%llx] task[%s] task_value[%lu] dsp_scene[%d]\n",
-				__func__, *pdtoa,
-				get_str_by_dsp_dai_id(task_id),
-				task_value, dsp_scene);
+		do {
+			/* valid bits */
+#if IS_ENABLED(CONFIG_SND_SOC_MTK_AUTO_AUDIO_DSP)
+			task_value = fls64(*pdtoa);
+#else
+			task_value = fls(*pdtoa);
 #endif
-			*pdtoa = clr_bit(dsp_scene, pdtoa);
 
-			/* wmb() ensure write data to dram(pdtoa) after clr_bit */
-			wmb();
+			/* rmb() ensure task_value read dram(pdtoa) after fls */
+			rmb();
+
+			if (task_value) {
+				dsp_scene = task_value - 1;
+				task_id = get_dspdaiid_by_dspscene(dsp_scene);
 #ifdef DEBUG_VERBOSE_IRQ
-			pr_info("-%s flag[%llx] task_id[%d] task_value[%lu]\n",
-				__func__, *pdtoa, task_id, task_value);
+				pr_info("+%s flag[%llx] task[%s] task_value[%lu] dsp_scene[%d]\n",
+					__func__, *pdtoa,
+					get_str_by_dsp_dai_id(task_id),
+					task_value, dsp_scene);
+#endif
+				*pdtoa = clr_bit(dsp_scene, pdtoa);
+
+				/* wmb() ensure write data to dram(pdtoa) after clr_bit */
+				wmb();
+#ifdef DEBUG_VERBOSE_IRQ
+				pr_info("-%s flag[%llx] task_id[%d] task_value[%lu]\n",
+					__func__, *pdtoa, task_id, task_value);
 #endif
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_VHOST_ADSP)
-			if (task_id >= 0) {
-				if (is_guest_audio_task(task_id))
-					guest_adsp_irq_handler(dsp, core_id, task_id, 0);
-				else
-					mtk_dsp_dl_consume_handler(dsp, NULL, task_id);
-			}
+				if (task_id >= 0) {
+					if (is_guest_audio_task(task_id))
+						guest_adsp_irq_handler(dsp, core_id, task_id, 0);
+					else
+						mtk_dsp_dl_consume_handler(dsp, NULL, task_id);
+				}
 #else
-			if (task_id >= 0 && !dsp->dsp_mem[task_id].underflowed)
-				mtk_dsp_dl_consume_handler(dsp, NULL, task_id);
+				if (task_id >= 0 && !dsp->dsp_mem[task_id].underflowed)
+					mtk_dsp_dl_consume_handler(dsp, NULL, task_id);
 #endif
-		}
-		loop_count--;
-	} while (*pdtoa && task_value && loop_count > 0);
+			}
+			loop_count--;
+		} while (*pdtoa && task_value && loop_count > 0);
 #ifdef DEBUG_VERBOSE_IRQ
-	pr_info("leave %s\n", __func__);
+		pr_info("leave %s\n", __func__);
 #endif
-	release_adsp_semaphore(SEMA_AUDIO);
+		if (got_sema)
+			release_adsp_semaphore(SEMA_AUDIO);
+	}
 	return;
 IRQ_ERROR:
 	pr_info("IRQ_ERROR irq[%d] data[%p] core_id[%d] dsp[%p]\n",

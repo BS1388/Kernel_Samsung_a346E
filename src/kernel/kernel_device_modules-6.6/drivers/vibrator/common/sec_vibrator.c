@@ -332,7 +332,8 @@ static void fifo_run_packet(struct sec_vibrator_drvdata *ddata, int file_num, in
 	if (!ddata->packet_running) {
 		pr_info("[haptic engine] motor run\n");
 		sec_vibrator_set_enable(ddata, false);
-		ddata->vib_ops->enable_fifo(ddata->dev, file_num);
+		if (ddata->vib_ops->enable_fifo)
+			ddata->vib_ops->enable_fifo(ddata->dev, file_num);
 	}
 	ddata->packet_running = true;
 }
@@ -340,7 +341,8 @@ static void fifo_run_packet(struct sec_vibrator_drvdata *ddata, int file_num, in
 static void process_fifo_packet(struct sec_vibrator_drvdata *ddata, int file_num,
 	int intensity)
 {
-	ddata->vib_ops->set_fifo_intensity(ddata->dev, intensity);
+	if (ddata->vib_ops->set_fifo_intensity)
+		ddata->vib_ops->set_fifo_intensity(ddata->dev, intensity);
 
 	if (intensity)
 		fifo_run_packet(ddata, file_num, intensity);
@@ -721,12 +723,14 @@ __visible_for_testing ssize_t haptic_engine_store(struct device *dev, struct dev
 	if (sscanf(buf, "%6d", &_data) != 1)
 		return count;
 
-	if (_data < 0 || _data > PACKET_MAX_SIZE * VIB_PACKET_MAX) {
-		pr_info("%s, [%d] packet size over\n", __func__, _data);
+	if (_data < VIB_PACKET_MAX || _data > PACKET_MAX_SIZE * VIB_PACKET_MAX) {
+		pr_info("%s, [%d] packet size invalid\n", __func__, _data);
 		return count;
 	}
 
+	mutex_lock(&ddata->vib_mutex);
 	configure_haptic_engine(ddata, _data, buf);
+	mutex_unlock(&ddata->vib_mutex);
 
 	return count;
 }
@@ -742,6 +746,7 @@ __visible_for_testing ssize_t haptic_engine_show(struct device *dev, struct devi
 
 	ddata = dev_get_drvdata(dev);
 
+	mutex_lock(&ddata->vib_mutex);
 	for (index = 0; index < ddata->packet_size && ddata->f_packet_en &&
 	     ((4 * VIB_BUFSIZE + size) < PAGE_SIZE); index++) {
 		size += snprintf(&buf[size], VIB_BUFSIZE, "%u,", ddata->vib_pac[index].time);
@@ -749,6 +754,7 @@ __visible_for_testing ssize_t haptic_engine_show(struct device *dev, struct devi
 		size += snprintf(&buf[size], VIB_BUFSIZE, "%u,", ddata->vib_pac[index].freq);
 		size += snprintf(&buf[size], VIB_BUFSIZE, "%u,", ddata->vib_pac[index].overdrive);
 	}
+	mutex_unlock(&ddata->vib_mutex);
 
 	return size;
 }
@@ -903,12 +909,14 @@ static ssize_t hybrid_haptic_engine_store(struct device *dev,
 	if (sscanf(buf, "%6d", &_data) != 1)
 		return count;
 
-	if (_data < 0 || _data > PACKET_MAX_SIZE * VIB_PACKET_MAX) {
-		pr_info("%s, [%d] packet size over\n", __func__, _data);
+	if (_data < VIB_PACKET_MAX || _data > PACKET_MAX_SIZE * VIB_PACKET_MAX) {
+		pr_info("%s, [%d] packet size invalid\n", __func__, _data);
 		return count;
 	}
 
+	mutex_lock(&ddata->vib_mutex);
 	configure_hybrid_haptic_engine(ddata, _data, buf);
+	mutex_unlock(&ddata->vib_mutex);
 
 	pr_info("%s -\n", __func__);
 
@@ -1274,7 +1282,7 @@ __visible_for_testing ssize_t array2str(struct sec_vibrator_drvdata *ddata,
 	if (!buf || !ddata)
 		return -ENODATA;
 
-	if (!arr_intensity || ((size < 1) && (size > kmax_haptic_step_size)))
+	if (!arr_intensity || (size < 1) || (size > kmax_haptic_step_size))
 		return -EINVAL;
 
 	str_buf = kzalloc(kmax_buf_size, GFP_KERNEL);
@@ -1686,6 +1694,8 @@ int sec_vibrator_register(struct sec_vibrator_drvdata *ddata)
 		goto err_kthread;
 	}
 
+	ddata->pdata = s_v_pdata;
+
 	kthread_init_work(&ddata->kwork, sec_vibrator_work);
 	hrtimer_init(&ddata->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	ddata->timer.function = haptic_timer_func;
@@ -1799,8 +1809,6 @@ int sec_vibrator_register(struct sec_vibrator_drvdata *ddata)
 		}
 	}
 
-	ddata->pdata = s_v_pdata;
-
 	pr_info("%s done\n", __func__);
 
 	ddata->is_registered = true;
@@ -1840,6 +1848,8 @@ err_sysfs1:
 err_device_create:
 	class_destroy(ddata->to_class);
 err_class_create:
+	hrtimer_cancel(&ddata->timer);
+	kthread_stop(kworker_task);
 err_kthread:
 	mutex_destroy(&ddata->vib_mutex);
 	return ret;
@@ -1853,9 +1863,12 @@ int sec_vibrator_unregister(struct sec_vibrator_drvdata *ddata)
 		return -ENODEV;
 	}
 
+	ddata->is_registered = false;
 	sec_vibrator_haptic_disable(ddata);
 
 	if (ddata->vib_ops->get_calibration && ddata->vib_ops->get_calibration(ddata->dev)) {
+		if (ddata->vib_ops->get_haptic_durations)
+			sysfs_remove_file(&ddata->to_dev->kobj, &dev_attr_haptic_durations.attr);
 		if (ddata->vib_ops->get_haptic_intensities)
 			sysfs_remove_file(&ddata->to_dev->kobj, &dev_attr_haptic_intensities.attr);
 		if (ddata->vib_ops->get_intensities)
@@ -1873,6 +1886,11 @@ int sec_vibrator_unregister(struct sec_vibrator_drvdata *ddata)
 		sysfs_remove_file(&ddata->to_dev->kobj, &dev_attr_intensity.attr);
 
 	sysfs_remove_group(&ddata->to_dev->kobj, &sec_vibrator_attr_group);
+
+	hrtimer_cancel(&ddata->timer);
+	kthread_flush_worker(&ddata->kworker);
+	if (ddata->kworker.task)
+		kthread_stop(ddata->kworker.task);
 
 	dev_set_drvdata(ddata->to_dev, NULL);
 	device_destroy(ddata->to_class, MKDEV(0, 0));
@@ -1945,6 +1963,7 @@ static int sec_vibrator_probe(struct platform_device *pdev)
 static int sec_vibrator_remove(struct platform_device *pdev)
 {
 	kfree(s_v_pdata);
+	s_v_pdata = NULL;
 	return 0;
 }
 

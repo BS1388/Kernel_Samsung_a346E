@@ -357,6 +357,7 @@ static int mtk_btcvsd_mblock_init(struct tfa_mblock_t *mblock_info)
 		return -EFAULT;
 	}
 	rmem = of_reserved_mem_lookup(mblock_info_node);
+	of_node_put(mblock_info_node);
 	if (!rmem) {
 		pr_info("%s audio mblock mem not found\n", __func__);
 		return -EFAULT;
@@ -377,10 +378,9 @@ static int mtk_btcvsd_mblock_init(struct tfa_mblock_t *mblock_info)
 	}
 	/* remap reserved memory as cacheale */
 	mblock_info->base_vaddr = ioremap(mblock_info->base_paddr, mblock_info->total_size);
-	if (IS_ERR(mblock_info->base_vaddr)) {
-		pr_notice("%s Fail to remap audio mblock vaddr:%ld\n",
-			 __func__, PTR_ERR(mblock_info->base_vaddr));
-		return -EFAULT;
+	if (!mblock_info->base_vaddr) {
+		pr_notice("%s Fail to remap audio mblock vaddr\n", __func__);
+		return -ENOMEM;
 	}
 	pr_info(" %s(-) mblock_virtual_base:0x%lx, size:0x%lx\n",
 		__func__, (unsigned long)mblock_info->base_vaddr, (unsigned long)mblock_info->total_size);
@@ -495,6 +495,10 @@ static int btcvsd_tx_clean_buffer(struct mtk_btcvsd_snd *bt)
 	/* write mute data to bt tx sram buffer */
 	spin_lock_irqsave(&bt->tx_lock, flags);
 	num_valid_addr = bt->tx->buffer_info.num_valid_addr;
+	if (!bt->tx->buffer_info.packet_length || !bt->tx->buffer_info.packet_num) {
+		spin_unlock_irqrestore(&bt->tx_lock, flags);
+		return 0;
+	}
 
 	dev_info(bt->dev, "%s(), band %d, num_valid_addr %u\n",
 		 __func__, band, num_valid_addr);
@@ -512,6 +516,9 @@ static int btcvsd_tx_clean_buffer(struct mtk_btcvsd_snd *bt)
 	}
 
 	dst = (void *)ap_addr_tx;
+	if (bt->is_mblock_support)
+		dst = (void *)((unsigned long)bt->mblock_info->base_vaddr +
+			       (unsigned long)bt->mblock_info->write_idx);
 
 	dev_info(bt->dev, "%s(), clean addr 0x%lx\n", __func__, ap_addr_tx);
 
@@ -520,6 +527,22 @@ static int btcvsd_tx_clean_buffer(struct mtk_btcvsd_snd *bt)
 				     bt->tx->buffer_info.packet_length,
 				     bt->tx->buffer_info.packet_num,
 				     bt->is_mblock_support);
+
+	if (bt->is_mblock_support) {
+		struct arm_smccc_res res;
+		unsigned int data_length = bt->tx->buffer_info.packet_length *
+					   bt->tx->buffer_info.packet_num;
+
+		arm_smccc_smc(MTK_SIP_AUDIO_CONTROL, MTK_AUDIO_SMC_OP_BTCVSD_WRITE,
+			      (unsigned long)(connsys_addr_tx & 0xFFFF),
+			      bt->mblock_info->write_idx,
+			      bt->tx->buffer_info.packet_length,
+			      0, 0, 0, &res);
+
+		bt->mblock_info->write_idx += (unsigned long)data_length;
+		if (bt->mblock_info->write_idx + data_length >= bt->mblock_info->total_size)
+			bt->mblock_info->write_idx = 0;
+	}
 
 	spin_unlock_irqrestore(&bt->tx_lock, flags);
 	bt->write_tx = 1;
@@ -706,7 +729,9 @@ static void mtk_btcvsd_snd_rx_resync(struct mtk_btcvsd_snd *bt,
 
 	spin_lock_irqsave(&bt->rx_lock, flags);
 	pending = bt->rx->packet_w - bt->rx->packet_r;
-	if (pending < 0 || pending > (int)keep_packets)
+	if (pending < 0)
+		bt->rx->packet_r = bt->rx->packet_w;
+	else if (pending > (int)keep_packets)
 		bt->rx->packet_r = bt->rx->packet_w - (int)keep_packets;
 	bt->rx->xrun = 0;
 	bt->rx->xrun_cnt = 0;
@@ -744,7 +769,6 @@ static void mtk_btcvsd_snd_band_resync(struct mtk_btcvsd_snd *bt,
 	bt->rx->xrun_cnt = 0;
 	bt->rx->resync_cnt++;
 	bt->rx->prev_packet_idx = bt->rx->packet_w;
-	bt->rx->prev_frame = 0;
 	spin_unlock_irqrestore(&bt->rx_lock, flags);
 
 	/* TX: drop pending old-band encoded data; fresh data arrives from ALSA */
@@ -753,7 +777,6 @@ static void mtk_btcvsd_snd_band_resync(struct mtk_btcvsd_snd *bt,
 	bt->tx->xrun = 1; /* ring is empty now: underrun until ALSA refills */
 	bt->tx->xrun_cnt = 0;
 	bt->tx->prev_packet_idx = bt->tx->packet_r;
-	bt->tx->prev_frame = 0;
 	spin_unlock_irqrestore(&bt->tx_lock, flags);
 
 	memset(bt->rx->temp_packet_buf, 0, sizeof(bt->rx->temp_packet_buf));
@@ -910,7 +933,8 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 			bt->rx->xrun_cnt = 0;
 		} else {
 			bt->rx->xrun = 1;
-			if (++bt->rx->xrun_cnt >= rx_xrun_recover_thresh) {
+			if (rx_xrun_recover_thresh > 0 &&
+			    ++bt->rx->xrun_cnt >= rx_xrun_recover_thresh) {
 				/*
 				 * Bounded self-recovery: the overrun did not
 				 * clear by itself, so drop the stale chunk
@@ -1475,6 +1499,9 @@ static int mtk_pcm_btcvsd_trigger(struct snd_soc_component *component,
 	int stream = substream->stream;
 	unsigned int prime_flags;
 	int hw_packet_ptr;
+	spinlock_t *lock = stream == SNDRV_PCM_STREAM_PLAYBACK ?
+			   &bt->tx_lock : &bt->rx_lock;
+	unsigned long flags;
 
 	dev_dbg(bt->dev, "%s(), stream %d, cmd %d\n",
 		__func__, substream->stream, cmd);
@@ -1484,28 +1511,31 @@ static int mtk_pcm_btcvsd_trigger(struct snd_soc_component *component,
 	case SNDRV_PCM_TRIGGER_RESUME:
 		/* prepare already primed a normal start; this pass covers a
 		 * (re)start that skips prepare (resume from suspend, an
-		 * app-side reset+start). The TX ring is deliberately NOT
-		 * flushed here: apps preload the mic data they want sent
-		 * before START, and zeroing that would eat the beginning of
-		 * this session instead of the tail of the previous one.
+		 * app-side reset+start). Neither the TX ring nor the TX ALSA
+		 * DMA buffer is flushed here: apps preload the audio they want
+		 * sent before START, and zeroing that would wipe the start of
+		 * this session.
 		 */
-		prime_flags = BTCVSD_PRIME_USER_BUF;
 		if (stream == SNDRV_PCM_STREAM_CAPTURE)
-			prime_flags |= BTCVSD_PRIME_RING;
+			prime_flags = BTCVSD_PRIME_USER_BUF | BTCVSD_PRIME_RING;
 		else
-			prime_flags |= BTCVSD_PRIME_BT_SRAM;
+			prime_flags = BTCVSD_PRIME_BT_SRAM;
 		mtk_btcvsd_snd_silence_prime(bt, bt_stream, substream,
 					     prime_flags, "trigger");
 
+		spin_lock_irqsave(lock, flags);
 		hw_packet_ptr = stream == SNDRV_PCM_STREAM_PLAYBACK ?
 				bt_stream->packet_r : bt_stream->packet_w;
 		bt_stream->prev_packet_idx = hw_packet_ptr;
 		bt_stream->prev_frame = 0;
 		bt_stream->trigger_start = 1;
+		spin_unlock_irqrestore(lock, flags);
 		return 0;
 	case SNDRV_PCM_TRIGGER_STOP:
 	case SNDRV_PCM_TRIGGER_SUSPEND:
+		spin_lock_irqsave(lock, flags);
 		bt_stream->trigger_start = 0;
+		spin_unlock_irqrestore(lock, flags);
 		mtk_btcvsd_snd_set_state(bt, bt_stream, BT_SCO_STATE_ENDING);
 		return 0;
 	default:
@@ -1880,15 +1910,6 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 		dev_err(dev, "%pOFn no irq found\n", dev->of_node);
 		return irq_id < 0 ? irq_id : -ENXIO;
 	}
-
-	ret = devm_request_irq(dev, irq_id, mtk_btcvsd_snd_irq_handler,
-			       IRQF_TRIGGER_NONE, "BTCVSD_ISR_Handle",
-			       (void *)btcvsd);
-	if (ret) {
-		dev_err(dev, "could not request_irq for BTCVSD_ISR_Handle\n");
-		return ret;
-	}
-
 	btcvsd->irq_id = irq_id;
 
 	/* iomap */
@@ -1901,7 +1922,8 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 	btcvsd->bt_sram_bank2_base = of_iomap(dev->of_node, 1);
 	if (!btcvsd->bt_sram_bank2_base) {
 		dev_err(dev, "iomap bt_sram_bank2_base fail\n");
-		return -EIO;
+		ret = -EIO;
+		goto err_unmap_pkv;
 	}
 
 	btcvsd->infra = syscon_regmap_lookup_by_phandle(dev->of_node,
@@ -1909,7 +1931,8 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 	if (IS_ERR(btcvsd->infra)) {
 		dev_err(dev, "cannot find infra controller: %ld\n",
 			PTR_ERR(btcvsd->infra));
-		return PTR_ERR(btcvsd->infra);
+		ret = PTR_ERR(btcvsd->infra);
+		goto err_unmap_sram;
 	}
 
 	/* get offset */
@@ -1918,7 +1941,7 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 					 ARRAY_SIZE(offset));
 	if (ret) {
 		dev_warn(dev, "%s(), get offset fail, ret %d\n", __func__, ret);
-		return ret;
+		goto err_unmap_sram;
 	}
 	/* get disable_write_silence */
 	ret = of_property_read_u32(dev->of_node, "disable-write-silence",
@@ -1965,18 +1988,45 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 	btcvsd->disable_write_silence = (u8) disable_write_silence;
 	btcvsd->is_mblock_support = is_mblock_support;
 
+	ret = devm_request_irq(dev, irq_id, mtk_btcvsd_snd_irq_handler,
+			       IRQF_TRIGGER_NONE, "BTCVSD_ISR_Handle",
+			       (void *)btcvsd);
+	if (ret) {
+		dev_err(dev, "could not request_irq for BTCVSD_ISR_Handle\n");
+		goto err_unmap_mblock;
+	}
+
 	/* init state */
 	mtk_btcvsd_snd_set_state(btcvsd, btcvsd->tx, BT_SCO_STATE_IDLE);
 	mtk_btcvsd_snd_set_state(btcvsd, btcvsd->rx, BT_SCO_STATE_IDLE);
 
-	return devm_snd_soc_register_component(dev, &mtk_btcvsd_snd_platform,
-					       NULL, 0);
+	ret = devm_snd_soc_register_component(dev, &mtk_btcvsd_snd_platform,
+					      NULL, 0);
+	if (ret)
+		goto err_free_irq;
+
+	return 0;
+
+err_free_irq:
+	devm_free_irq(dev, btcvsd->irq_id, (void *)btcvsd);
+err_unmap_mblock:
+	if (btcvsd->is_mblock_support && btcvsd->mblock_info->base_vaddr)
+		iounmap(btcvsd->mblock_info->base_vaddr);
+err_unmap_sram:
+	iounmap(btcvsd->bt_sram_bank2_base);
+err_unmap_pkv:
+	iounmap(btcvsd->bt_pkv_base);
+	return ret;
 }
 
 static int mtk_btcvsd_snd_remove(struct platform_device *pdev)
 {
 	struct mtk_btcvsd_snd *btcvsd = dev_get_drvdata(&pdev->dev);
 
+	devm_free_irq(&pdev->dev, btcvsd->irq_id, (void *)btcvsd);
+	if (btcvsd->is_mblock_support && btcvsd->mblock_info &&
+	    btcvsd->mblock_info->base_vaddr)
+		iounmap(btcvsd->mblock_info->base_vaddr);
 	iounmap(btcvsd->bt_pkv_base);
 	iounmap(btcvsd->bt_sram_bank2_base);
 	return 0;

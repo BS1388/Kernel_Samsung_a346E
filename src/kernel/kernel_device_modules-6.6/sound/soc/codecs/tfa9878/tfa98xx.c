@@ -2158,7 +2158,7 @@ static int tfa98xx_set_device_ctl(struct snd_kcontrol *kcontrol,
 
 			pr_info("%s: [%d] deactivate channel\n",
 				__func__, dev);
-			cancel_delayed_work_sync(&tfa98xx->monitor_work);
+			cancel_delayed_work(&tfa98xx->monitor_work);
 			_tfa98xx_stop(tfa98xx);
 			break;
 		case 1: /* activate immediately */
@@ -2256,7 +2256,7 @@ static int tfa98xx_set_stop_ctl(struct snd_kcontrol *kcontrol,
 		tfa98xx_dsp_system_stable(tfa98xx->tfa, &ready);
 
 		if ((ucontrol->value.integer.value[i] != 0) && ready) {
-			cancel_delayed_work_sync(&tfa98xx->monitor_work);
+			cancel_delayed_work(&tfa98xx->monitor_work);
 			_tfa98xx_stop(tfa98xx);
 		}
 
@@ -2472,7 +2472,7 @@ static int tfa98xx_set_pause_ctl(struct snd_kcontrol *kcontrol,
 
 			pr_info("%s: [%d] pause channel\n",
 				__func__, dev);
-			cancel_delayed_work_sync(&tfa98xx->monitor_work);
+			cancel_delayed_work(&tfa98xx->monitor_work);
 			_tfa98xx_stop(tfa98xx);
 
 			tfa->pause_state = 1;
@@ -3146,18 +3146,18 @@ enum tfa98xx_error tfa98xx_read_data(struct tfa_device *tfa,
 		},
 	};
 
+	if (tfa == NULL) {
+		pr_err("No device available\n");
+		return TFA98XX_ERROR_FAIL;
+	}
+
 	reg_buf = (unsigned char *)
-		kmalloc(sizeof(reg), GFP_DMA); /* GRP_KERNEL also works */
+		kmalloc(sizeof(reg), GFP_KERNEL | GFP_DMA);
 	if (!reg_buf)
 		return -ENOMEM;
 
 	*reg_buf = reg;
 	msgs[0].buf = reg_buf;
-
-	if (tfa == NULL) {
-		pr_err("No device available\n");
-		return TFA98XX_ERROR_FAIL;
-	}
 
 	tfa98xx = (struct tfa98xx *)tfa->data;
 	if (tfa98xx->i2c) {
@@ -3713,6 +3713,7 @@ static void tfa98xx_dsp_init(struct tfa98xx *tfa98xx)
 {
 	int ret;
 	static bool failed;
+	bool cur_failed = false;
 	bool reschedule = false;
 	bool sync = false;
 	bool do_sync;
@@ -3740,17 +3741,17 @@ static void tfa98xx_dsp_init(struct tfa98xx *tfa98xx)
 	if (ret == TFA98XX_ERROR_NOT_SUPPORTED) {
 		tfa98xx->dsp_fw_state = TFA98XX_DSP_FW_FAIL;
 		dev_err(tfa98xx->dev, "Failed in starting device\n");
-		failed = true;
+		cur_failed = true;
 	} else if (ret != TFA98XX_ERROR_OK) {
 		dev_err(tfa98xx->dev,
 			"Failed in starting device (err %d; count %d)\n",
 			ret, tfa98xx->init_count);
-		failed = true;
+		cur_failed = true;
 		sync = true; /* unmute by force, even if it fails */
 		tfa98xx->init_count = 0;
 	} else {
 		sync = true;
-		failed = false;
+		cur_failed = false;
 
 		/* Subsystem ready, tfa init complete */
 		tfa98xx->dsp_init = TFA98XX_DSP_INIT_DONE;
@@ -3765,7 +3766,9 @@ static void tfa98xx_dsp_init(struct tfa98xx *tfa98xx)
 	if (reschedule) {
 		struct tfa98xx *ntfa98xx;
 
+		mutex_lock(&tfa98xx_mutex);
 		failed = false;
+		mutex_unlock(&tfa98xx_mutex);
 
 		/* reschedule this init work for later */
 		list_for_each_entry(ntfa98xx, &tfa98xx_device_list, list) {
@@ -3778,14 +3781,22 @@ static void tfa98xx_dsp_init(struct tfa98xx *tfa98xx)
 		}
 	}
 
-	if (!sync)
+	if (!sync) {
+		if (cur_failed) {
+			mutex_lock(&tfa98xx_mutex);
+			failed = true;
+			mutex_unlock(&tfa98xx_mutex);
+		}
 		return;
+	}
 
 	if (tfa98xx->tfa->active_count == -1)
 		tfa_set_active_handle(tfa98xx->tfa, tfa98xx->profile);
 
 	/* check if all devices have started */
 	mutex_lock(&tfa98xx_mutex);
+	if (cur_failed)
+		failed = true;
 	active_device_count = tfa98xx->tfa->active_count;
 	if (tfa98xx_sync_count < active_device_count)
 		tfa98xx_sync_count++;
@@ -3876,6 +3887,7 @@ static void tfa98xx_interrupt(struct work_struct *work)
 
 	pr_info("%s: triggered\n", __func__);
 
+	mutex_lock(&tfa98xx_mutex);
 	list_for_each_entry(tfa98xx, &tfa98xx_device_list, list) {
 		if (irq_gpio != tfa98xx->irq_gpio)
 			continue;
@@ -3889,7 +3901,7 @@ static void tfa98xx_interrupt(struct work_struct *work)
 			pr_err("%s: OTP is %s!\n", __func__,
 				(value == 0) ? "detected" : "restored");
 			tfa98xx_set_irq_status(tfa98xx, tfa9878_irq_stotds,
-				0, (value == 0) ? 1 : 0);
+				value, (value == 0) ? 1 : 0);
 		}
 		if (tfa_irq_get(tfa98xx->tfa, tfa9878_irq_stocpr)) {
 			/* clear at read */
@@ -3897,7 +3909,7 @@ static void tfa98xx_interrupt(struct work_struct *work)
 			pr_err("%s: OCP is %s!\n", __func__,
 				(value == 1) ? "detected" : "restored");
 			tfa98xx_set_irq_status(tfa98xx, tfa9878_irq_stocpr,
-				0, (value == 1) ? 1 : 0);
+				value, (value == 1) ? 1 : 0);
 		}
 		if (tfa_irq_get(tfa98xx->tfa, tfa9878_irq_stuvds)) {
 			/* clear at read */
@@ -3905,7 +3917,7 @@ static void tfa98xx_interrupt(struct work_struct *work)
 			pr_err("%s: UVP is %s!\n", __func__,
 				(value == 0) ? "detected" : "restored");
 			tfa98xx_set_irq_status(tfa98xx, tfa9878_irq_stuvds,
-				0, (value == 0) ? 1 : 0);
+				value, (value == 0) ? 1 : 0);
 		}
 		if (tfa_irq_get(tfa98xx->tfa, tfa9878_irq_stmanalarm)) {
 			/* clear at read */
@@ -3913,13 +3925,16 @@ static void tfa98xx_interrupt(struct work_struct *work)
 			pr_err("%s: Alarm state is %s!\n", __func__,
 				(value == 1) ? "detected" : "restored");
 			tfa98xx_set_irq_status(tfa98xx, tfa9878_irq_stmanalarm,
-				0, (value == 1) ? 1 : 0);
+				value, (value == 1) ? 1 : 0);
 		}
 		mutex_unlock(&tfa98xx->dsp_lock);
 	}
+	mutex_unlock(&tfa98xx_mutex);
 
 	/* unmask interrupts masked in IRQ handler */
+	mutex_lock(&tfa98xx0->dsp_lock);
 	tfa_irq_unmask(tfa98xx0->tfa);
+	mutex_unlock(&tfa98xx0->dsp_lock);
 }
 
 static int tfa98xx_startup(struct snd_pcm_substream *substream,
@@ -4346,8 +4361,10 @@ static void tfa98xx_remove(struct snd_soc_component *component)
 	if (tfa98xx->tfa98xx_wq)
 		destroy_workqueue(tfa98xx->tfa98xx_wq);
 
-	if (tfa98xx->tfa->tfacal_wq)
+	if (tfa98xx->tfa->tfacal_wq) {
+		cancel_delayed_work_sync(&tfa98xx->tfa->wait_cal_work);
 		destroy_workqueue(tfa98xx->tfa->tfacal_wq);
+	}
 
 	/* deallocate buffer_pool */
 	if (tfa98xx->tfa->dev_idx == 0) {
@@ -5105,11 +5122,13 @@ static struct device_attribute dev_attr_autocal = {
 	.store = tfa98xx_autocal_store,
 };
 
+static struct tfa_device *tfadevset[MAX_HANDLES];
+static struct tfa_device *tfachnset[MAX_CHANNELS];
+
 struct tfa_device *tfa98xx_get_tfa_device_from_index(int index)
 {
 	struct tfa98xx *tfa98xx;
 	struct tfa_device *ntfa = NULL;
-	static struct tfa_device *tfadevset[MAX_HANDLES];
 
 	if (index < 0 || index >= MAX_HANDLES)
 		return NULL;
@@ -5133,7 +5152,6 @@ struct tfa_device *tfa98xx_get_tfa_device_from_channel(int channel)
 {
 	struct tfa98xx *tfa98xx;
 	struct tfa_device *ntfa = NULL;
-	static struct tfa_device *tfachnset[MAX_CHANNELS];
 	int nchannel = -1;
 
 	if (channel < 0 || channel >= MAX_CHANNELS)
@@ -6104,6 +6122,18 @@ int tfa98xx_i2c_remove(struct i2c_client *i2c)
 		gpio_free((unsigned int)tfa98xx->reset_gpio);
 
 	mutex_lock(&tfa98xx_mutex);
+	if (tfa98xx->tfa) {
+		int idx;
+
+		for (idx = 0; idx < MAX_HANDLES; idx++) {
+			if (tfadevset[idx] == tfa98xx->tfa)
+				tfadevset[idx] = NULL;
+		}
+		for (idx = 0; idx < MAX_CHANNELS; idx++) {
+			if (tfachnset[idx] == tfa98xx->tfa)
+				tfachnset[idx] = NULL;
+		}
+	}
 	list_del(&tfa98xx->list);
 	tfa98xx_device_count--;
 	if (tfa98xx_device_count == 0) {

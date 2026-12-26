@@ -219,7 +219,7 @@ static int isa1000_get_motor_type(struct device *dev, char *buf)
 	return ret;
 }
 
-#if defined(CONFIG_SEC_VIBRATOR)
+#if IS_ENABLED(CONFIG_SEC_VIBRATOR)
 static bool isa1000_get_calibration(struct device *dev)
 {
 	struct isa1000_ddata *ddata = dev_get_drvdata(dev);
@@ -296,7 +296,7 @@ static int isa1000_set_haptic_intensities(struct device *dev, int *buf)
 
 	return 0;
 }
-#endif /* if defined(CONFIG_SEC_VIBRATOR) */
+#endif /* if IS_ENABLED(CONFIG_SEC_VIBRATOR) */
 
 static const struct sec_vibrator_ops isa1000_vib_ops = {
 	.enable = isa1000_vib_enable,
@@ -306,7 +306,7 @@ static const struct sec_vibrator_ops isa1000_vib_ops = {
 	.get_freq_stored = isa1000_vib_get_freq_stored,
 	.get_freq_default = isa1000_vib_get_freq_default,
 	.get_motor_type = isa1000_get_motor_type,
-#if defined(CONFIG_SEC_VIBRATOR)
+#if IS_ENABLED(CONFIG_SEC_VIBRATOR)
 	.get_calibration = isa1000_get_calibration,
 	.get_step_size = isa1000_get_step_size,
 	.get_intensities = isa1000_get_intensities,
@@ -316,7 +316,7 @@ static const struct sec_vibrator_ops isa1000_vib_ops = {
 #endif
 };
 
-#if defined(CONFIG_SEC_VIBRATOR)
+#if IS_ENABLED(CONFIG_SEC_VIBRATOR)
 static int of_sec_vibrator_dt(struct isa1000_pdata *pdata, struct device_node *np)
 {
 	int ret = 0;
@@ -397,7 +397,7 @@ err_getting_int:
 
 	return ret;
 }
-#endif /* if defined(CONFIG_SEC_VIBRATOR) */
+#endif /* if IS_ENABLED(CONFIG_SEC_VIBRATOR) */
 
 static struct isa1000_pdata *isa1000_get_devtree_pdata(struct device *dev)
 {
@@ -408,11 +408,12 @@ static struct isa1000_pdata *isa1000_get_devtree_pdata(struct device *dev)
 
 	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
 	if (!pdata)
-		return NULL;
+		return ERR_PTR(-ENOMEM);
 
 	node = dev->of_node;
 	if (!node) {
 		isa_err("error to get dt node");
+		ret = -ENODEV;
 		goto err_out;
 	}
 
@@ -428,6 +429,7 @@ static struct isa1000_pdata *isa1000_get_devtree_pdata(struct device *dev)
 				sizeof(u32)*pdata->freq_nums, GFP_KERNEL);
 		if (!pdata->freq_array) {
 			isa_err("failed to allocate freq_array data");
+			ret = -ENOMEM;
 			goto err_out;
 		}
 
@@ -441,6 +443,7 @@ static struct isa1000_pdata *isa1000_get_devtree_pdata(struct device *dev)
 		pdata->frequency = pdata->freq_default = pdata->freq_array[0];
 	} else {
 		isa_err("error to get frequency (%d)", pdata->freq_nums);
+		ret = -EINVAL;
 		goto err_out;
 	}
 
@@ -498,7 +501,7 @@ static struct isa1000_pdata *isa1000_get_devtree_pdata(struct device *dev)
 	if (ret)
 		isa_err("motor_type is undefined");
 
-#if defined(CONFIG_SEC_VIBRATOR)
+#if IS_ENABLED(CONFIG_SEC_VIBRATOR)
 	ret = of_sec_vibrator_dt(pdata, node);
 	if (ret < 0)
 		isa_err("sec_vibrator dt read fail : %d", ret);
@@ -507,7 +510,7 @@ static struct isa1000_pdata *isa1000_get_devtree_pdata(struct device *dev)
 	return pdata;
 
 err_out:
-	return ERR_PTR(ret);
+	return ERR_PTR(ret ? ret : -EINVAL);
 }
 
 static int isa1000_probe(struct platform_device *pdev)
@@ -518,12 +521,13 @@ static int isa1000_probe(struct platform_device *pdev)
 	if (!pdata) {
 #if defined(CONFIG_OF)
 		pdata = isa1000_get_devtree_pdata(&pdev->dev);
-		if (IS_ERR(pdata)) {
+		if (IS_ERR_OR_NULL(pdata)) {
 			isa_err("there is no device tree!");
-			return -ENODEV;
+			return pdata ? PTR_ERR(pdata) : -ENOMEM;
 		}
 #else
 		isa_err("there is no platform data!");
+		return -ENODEV;
 #endif
 	}
 
