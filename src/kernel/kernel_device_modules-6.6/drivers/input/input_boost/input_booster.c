@@ -57,6 +57,9 @@ bool is_validate_uniqid(unsigned int uniq_id);
 struct t_ib_target* find_update_target(int uniq_id, int res_id);
 long get_qos_value(int res_id);
 void remove_ib_instance(struct t_ib_info* ib);
+static bool detach_ib_instance(struct t_ib_info *target_ib);
+static void free_detached_ib_instance(struct t_ib_info *target_ib,
+				      struct work_struct *self_work);
 
 void trigger_input_booster(struct work_struct *work)
 {
@@ -318,6 +321,8 @@ void press_timeout_func(struct work_struct* work)
 	long qos_values[MAX_RES_COUNT] = {0, };
 	long rel_flags[MAX_RES_COUNT] = {0, };
 
+	bool detached = false;
+
 	mutex_lock(&sip_rel_lock);
 	if (target_ib->ib_dt->tail_time != 0) {
 		mutex_lock(&target_ib->lock);
@@ -363,9 +368,11 @@ void press_timeout_func(struct work_struct* work)
 		ib_set_booster(qos_values);
 		mutex_unlock(&rel_ib_lock);
 
-		remove_ib_instance(target_ib);
+		detached = detach_ib_instance(target_ib);
 	}
 	mutex_unlock(&sip_rel_lock);
+	if (detached)
+		free_detached_ib_instance(target_ib, work);
 
 }
 
@@ -481,8 +488,13 @@ void release_timeout_func(struct work_struct* work)
 	ib_set_booster(qos_values);
 	mutex_unlock(&rel_ib_lock);
 
-	remove_ib_instance(target_ib);
-	mutex_unlock(&sip_rel_lock);
+	{
+		bool detached = detach_ib_instance(target_ib);
+
+		mutex_unlock(&sip_rel_lock);
+		if (detached)
+			free_detached_ib_instance(target_ib, work);
+	}
 
 }
 
@@ -524,9 +536,9 @@ long get_qos_value(int res_id)
 	return ret_val;
 }
 
-void remove_ib_instance(struct t_ib_info* target_ib)
+static bool detach_ib_instance(struct t_ib_info *target_ib)
 {
-	struct t_ib_info* ib = NULL;
+	struct t_ib_info *ib = NULL;
 	int ib_exist = 0;
 
 	//Check if target instance exists in the list or not.
@@ -541,24 +553,36 @@ void remove_ib_instance(struct t_ib_info* target_ib)
 	if (!ib_exist) {
 		spin_unlock(&write_ib_lock);
 		pr_err(ITAG" Del Ib Fail Id : %d", target_ib->uniq_id);
-	} else {
-		list_del_rcu(&(target_ib->list));
-		spin_unlock(&write_ib_lock);
-		synchronize_rcu();
-		cancel_work(&target_ib->ib_state_work[IB_HEAD]);
-		cancel_work(&target_ib->ib_state_work[IB_TAIL]);
-		cancel_delayed_work(&target_ib->ib_timeout_work[IB_HEAD]);
-		cancel_delayed_work(&target_ib->ib_timeout_work[IB_TAIL]);
-		mutex_lock(&target_ib->lock);
-		mutex_unlock(&target_ib->lock);
-		pr_info(ITAG" Del Ib Instance's Id : %d", target_ib->uniq_id);
-		mutex_lock(&mem_lock);
-		if (target_ib != NULL) {
-			kfree(target_ib);
-			target_ib = NULL;
-		}
-		mutex_unlock(&mem_lock);
+		return false;
 	}
+
+	list_del_rcu(&(target_ib->list));
+	spin_unlock(&write_ib_lock);
+	return true;
+}
+
+static void free_detached_ib_instance(struct t_ib_info *target_ib,
+				      struct work_struct *self_work)
+{
+	synchronize_rcu();
+	if (self_work != &target_ib->ib_state_work[IB_HEAD])
+		cancel_work_sync(&target_ib->ib_state_work[IB_HEAD]);
+	if (self_work != &target_ib->ib_state_work[IB_TAIL])
+		cancel_work_sync(&target_ib->ib_state_work[IB_TAIL]);
+	if (self_work != &target_ib->ib_timeout_work[IB_HEAD].work)
+		cancel_delayed_work_sync(&target_ib->ib_timeout_work[IB_HEAD]);
+	if (self_work != &target_ib->ib_timeout_work[IB_TAIL].work)
+		cancel_delayed_work_sync(&target_ib->ib_timeout_work[IB_TAIL]);
+	pr_info(ITAG" Del Ib Instance's Id : %d", target_ib->uniq_id);
+	mutex_lock(&mem_lock);
+	kfree(target_ib);
+	mutex_unlock(&mem_lock);
+}
+
+void remove_ib_instance(struct t_ib_info *target_ib)
+{
+	if (detach_ib_instance(target_ib))
+		free_detached_ib_instance(target_ib, NULL);
 }
 
 unsigned int create_uniq_id(int type, int code, int slot)

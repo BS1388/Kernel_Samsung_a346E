@@ -156,7 +156,7 @@ void exec_ccci_sys_call_back(int cb_id, int data)
 
 static int battery_get_bat_voltage(void)
 {
-	union power_supply_propval prop;
+	union power_supply_propval prop = {0};
 	struct power_supply *psy;
 	int ret;
 
@@ -172,6 +172,7 @@ static int battery_get_bat_voltage(void)
 	}
 	ret = power_supply_get_property(psy,
 		POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop);
+	power_supply_put(psy);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(-1, SYS, "%s get battery fail\n",
 			__func__);

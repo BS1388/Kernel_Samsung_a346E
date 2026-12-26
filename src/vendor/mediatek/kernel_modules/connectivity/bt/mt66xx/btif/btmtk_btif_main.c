@@ -165,7 +165,12 @@ int btmtk_disp_notify_cb(struct notifier_block *nb, unsigned long value, void *v
 {
 	int *data = (int *)v;
 	int32_t new_state = 0;
-	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
+	struct btmtk_btif_dev *cif_dev;
+
+	if (!data || !g_sbdev || !g_sbdev->cif_dev)
+		return 0;
+
+	cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
 	/*
 		MTK_DISP_EARLY_EVENT_BLANK: This event will happen before lcm suspend/resume
 		MTK_DISP_EVENT_BLANK: This event will happen after lcm suspend/resume
@@ -1793,8 +1798,8 @@ static int btmtk_cif_remove(struct platform_device *pdev)
 
 #if (USE_DEVICE_NODE == 0)
 	btmtk_deregister_hci_device(g_sbdev);
-	btmtk_free_hci_device(g_sbdev, HCI_UART);
 #endif
+	btmtk_free_hci_device(g_sbdev, HCI_UART);
 
 #if SUPPORT_COREDUMP
 	if (cif_dev->coredump_handle)

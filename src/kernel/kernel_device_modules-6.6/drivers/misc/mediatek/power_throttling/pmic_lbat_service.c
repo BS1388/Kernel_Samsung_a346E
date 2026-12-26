@@ -451,16 +451,19 @@ static ssize_t lbat_user_modify_thd_ext_store(struct device *dev,
 	if (thd_volt_size == 0)
 		return -EINVAL;
 
+	mutex_lock(&lbat_mutex);
 	for (i = 0; i < user_count; i++) {
 		if (!strcmp(lbat_user_table[i]->name, buf))
 			break;
 	}
 	if (i >= user_count) {
+		mutex_unlock(&lbat_mutex);
 		dev_info(dev, "user:%s not found\n", buf);
 		return -EINVAL;
 	}
 
-	lbat_user_modify_thd_ext_locked(lbat_user_table[i], thd_volt, thd_volt_size);
+	lbat_user_modify_thd_ext(lbat_user_table[i], thd_volt, thd_volt_size);
+	mutex_unlock(&lbat_mutex);
 
 	return size;
 }
@@ -686,7 +689,8 @@ struct lbat_user *lbat_user_register_ext(const char *name, unsigned int *thd_vol
 		goto out;
 	}
 	strscpy(user->name, name, USER_NAME_MAXLEN - 1);
-	if (thd_volt_arr[0] >= THD_VOLT_MAX || thd_volt_arr[thd_volt_size - 1] <= THD_VOLT_MIN) {
+	if (thd_volt_size == 0 ||
+	    thd_volt_arr[0] >= THD_VOLT_MAX || thd_volt_arr[thd_volt_size - 1] <= THD_VOLT_MIN) {
 		ret = -EINVAL;
 		goto out;
 	} else if (callback == NULL) {
@@ -909,8 +913,12 @@ out:
 	mutex_unlock(&lbat_mutex);
 	if (ret) {
 		pr_notice("[%s] error ret=%d\n", __func__, ret);
-		if (ret == -EINVAL)
+		if (user) {
+			kfree(user->hv_thd);
+			kfree(user->lv1_thd);
+			kfree(user->lv2_thd);
 			kfree(user);
+		}
 		return ERR_PTR(ret);
 	}
 	return user;

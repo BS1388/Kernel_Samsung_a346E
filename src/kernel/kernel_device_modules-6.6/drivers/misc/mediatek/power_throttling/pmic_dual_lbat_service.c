@@ -313,7 +313,9 @@ static ssize_t dual_lbat_user_modify_thd_ext_store(struct device *dev,
 	sepstr = (char *)buf;
 	while (*sepstr) {
 		if (*sepstr <= '9' && *sepstr >= '0') {
-			*(sepstr-1) = '\0';
+			if (sepstr == buf)
+				return -EINVAL;
+			*(sepstr - 1) = '\0';
 			break;
 		}
 		++sepstr;
@@ -321,28 +323,35 @@ static ssize_t dual_lbat_user_modify_thd_ext_store(struct device *dev,
 
 	i = 0;
 	substr = strsep(&sepstr, " ");
-	while (substr != NULL) {
-		ret = kstrtouint(substr, 10, &thd_volt[i++]);
+	while (substr != NULL && i < ARRAY_SIZE(thd_volt)) {
+		ret = kstrtouint(substr, 10, &thd_volt[i]);
 		if (ret < 0)
 			dev_notice(dev, "failed to use kstrtouint\n");
+		else
+			i++;
 		substr = strsep(&sepstr, " ");
 	}
 
 	dev_info(dev, "input thd_volt array: ");
 	thd_volt_size = 0;
-	while (thd_volt[thd_volt_size] != 0)
+	while (thd_volt_size < ARRAY_SIZE(thd_volt) && thd_volt[thd_volt_size] != 0)
 		dev_info(dev, "%d ", thd_volt[thd_volt_size++]);
+	if (thd_volt_size == 0)
+		return -EINVAL;
 
+	mutex_lock(&lbat_mutex);
 	for (i = 0; i < user_count; i++) {
 		if (!strcmp(lbat_user_table[i]->name, buf))
 			break;
 	}
 	if (i >= user_count) {
+		mutex_unlock(&lbat_mutex);
 		dev_info(dev, "user:%s not found\n", buf);
 		return -EINVAL;
 	}
 
-	lbat_user_modify_thd_ext(lbat_user_table[i], thd_volt, thd_volt_size);
+	dual_lbat_user_modify_thd_ext(lbat_user_table[i], thd_volt, thd_volt_size);
+	mutex_unlock(&lbat_mutex);
 
 	return size;
 }
@@ -510,6 +519,12 @@ static void lbat_user_init_debounce(struct lbat_user *user)
 static int lbat_user_update(struct lbat_user *user)
 {
 	struct lbat_thd_t *thd;
+
+	if (user_count >= USER_SIZE) {
+		pr_notice("[%s] user_count(%d) exceeds max(%d)\n",
+			  __func__, user_count, USER_SIZE);
+		return -ENOSPC;
+	}
 	/*
 	 * add lv_thd to lbat_lv_list
 	 * and assign first entry of lv_list to cur_lv_ptr
@@ -562,7 +577,8 @@ struct lbat_user *dual_lbat_user_register_ext(const char *name, unsigned int *th
 		goto out;
 	}
 	strscpy(user->name, name, USER_NAME_MAXLEN - 1);
-	if (thd_volt_arr[0] >= THD_VOLT_MAX || thd_volt_arr[thd_volt_size - 1] <= THD_VOLT_MIN) {
+	if (thd_volt_size == 0 ||
+	    thd_volt_arr[0] >= THD_VOLT_MAX || thd_volt_arr[thd_volt_size - 1] <= THD_VOLT_MIN) {
 		ret = -EINVAL;
 		goto out;
 	} else if (callback == NULL) {
@@ -572,6 +588,10 @@ struct lbat_user *dual_lbat_user_register_ext(const char *name, unsigned int *th
 	INIT_LIST_HEAD(&user->thd_list);
 	for (i = 0; i < thd_volt_size; i++) {
 		thd = lbat_thd_init(thd_volt_arr[i], user);
+		if (!thd) {
+			ret = -ENOMEM;
+			goto out;
+		}
 		list_add_tail(&thd->list, &user->thd_list);
 	}
 	user->callback = callback;
@@ -589,8 +609,15 @@ out:
 	mutex_unlock(&lbat_mutex);
 	if (ret) {
 		pr_notice("[%s] error ret=%d\n", __func__, ret);
-		if (ret == -EINVAL)
+		if (user) {
+			struct lbat_thd_t *n;
+
+			list_for_each_entry_safe(thd, n, &user->thd_list, list) {
+				list_del(&thd->list);
+				kfree(thd);
+			}
 			kfree(user);
+		}
 		return ERR_PTR(ret);
 	}
 	return user;
@@ -602,7 +629,7 @@ int dual_lbat_user_modify_thd_ext(struct lbat_user *user, unsigned int *thd_volt
 {
 	int i, thd_list_size = 0, ret = 0;
 	int hv_thd_cnt = 0, lv_thd_cnt = 0;
-	struct lbat_thd_t *n, *thd, **hv_thd, **lv_thd;
+	struct lbat_thd_t *n, *thd, **hv_thd = NULL, **lv_thd = NULL;
 
 #if LBAT_SERVICE_DBG
 	pr_info("[%s] name=%s\n", __func__, user->name);
@@ -624,7 +651,8 @@ int dual_lbat_user_modify_thd_ext(struct lbat_user *user, unsigned int *thd_volt
 		ret = -EINVAL;
 		goto out;
 	}
-	if (thd_volt_arr[0] >= THD_VOLT_MAX || thd_volt_arr[thd_volt_size - 1] <= THD_VOLT_MIN) {
+	if (thd_volt_size == 0 ||
+	    thd_volt_arr[0] >= THD_VOLT_MAX || thd_volt_arr[thd_volt_size - 1] <= THD_VOLT_MIN) {
 		ret = -EINVAL;
 		goto out;
 	}
@@ -638,8 +666,23 @@ int dual_lbat_user_modify_thd_ext(struct lbat_user *user, unsigned int *thd_volt
 		if (thd->user == user)
 			lv_thd_cnt++;
 	}
-	hv_thd = kcalloc(hv_thd_cnt, sizeof(struct lbat_thd_t *), GFP_KERNEL);
-	lv_thd = kcalloc(lv_thd_cnt, sizeof(struct lbat_thd_t *), GFP_KERNEL);
+	if (hv_thd_cnt) {
+		hv_thd = kcalloc(hv_thd_cnt, sizeof(struct lbat_thd_t *), GFP_KERNEL);
+		if (!hv_thd) {
+			hv_thd_cnt = 0;
+			ret = -ENOMEM;
+			goto out;
+		}
+	}
+	if (lv_thd_cnt) {
+		lv_thd = kcalloc(lv_thd_cnt, sizeof(struct lbat_thd_t *), GFP_KERNEL);
+		if (!lv_thd) {
+			hv_thd_cnt = 0;
+			lv_thd_cnt = 0;
+			ret = -ENOMEM;
+			goto out;
+		}
+	}
 
 	i = 0;
 	list_for_each_entry_safe(thd, n, &lbat_hv_list, list) {
@@ -678,16 +721,17 @@ int dual_lbat_user_modify_thd_ext(struct lbat_user *user, unsigned int *thd_volt
 
 out:
 	/* If hv_thd/lv_thd is not equal to NULL, add to corresponding list */
-	for (i = 0; i < hv_thd_cnt; i++)
+	for (i = 0; hv_thd && i < hv_thd_cnt; i++)
 		lbat_list_add(hv_thd[i], &lbat_hv_list);
 
-	for (i = 0; i < lv_thd_cnt; i++)
+	for (i = 0; lv_thd && i < lv_thd_cnt; i++)
 		lbat_list_add(lv_thd[i], &lbat_lv_list);
 
 	kfree(hv_thd);
 	kfree(lv_thd);
 	if (ret) {
 		pr_notice("[%s] error ret=%d\n", __func__, ret);
+		lbat_irq_enable();
 		return ret;
 	}
 
@@ -757,8 +801,12 @@ out:
 	mutex_unlock(&lbat_mutex);
 	if (ret) {
 		pr_notice("[%s] error ret=%d\n", __func__, ret);
-		if (ret == -EINVAL)
+		if (user) {
+			kfree(user->hv_thd);
+			kfree(user->lv1_thd);
+			kfree(user->lv2_thd);
 			kfree(user);
+		}
 		return ERR_PTR(ret);
 	}
 	return user;
@@ -810,6 +858,7 @@ int dual_lbat_user_modify_thd(struct lbat_user *user, unsigned int hv_thd_volt,
 out:
 	if (ret) {
 		pr_notice("[%s] error ret=%d\n", __func__, ret);
+		lbat_irq_enable();
 		return ret;
 	}
 	lbat_irq_enable();
@@ -869,11 +918,12 @@ static irqreturn_t bat_h_int_handler(int irq, void *data)
 {
 	struct lbat_user *user;
 
+	mutex_lock(&lbat_mutex);
 	if (cur_hv_ptr == NULL) {
 		lbat_max_en_setting(0);
+		mutex_unlock(&lbat_mutex);
 		return IRQ_NONE;
 	}
-	mutex_lock(&lbat_mutex);
 
 	user = cur_hv_ptr->user;
 	pr_info("[%s] user=%s, cur_thd_volt=%d\n", __func__, user->name, cur_hv_ptr->thd_volt);
@@ -913,11 +963,12 @@ static irqreturn_t bat_l_int_handler(int irq, void *data)
 {
 	struct lbat_user *user;
 
+	mutex_lock(&lbat_mutex);
 	if (cur_lv_ptr == NULL) {
 		lbat_min_en_setting(0);
+		mutex_unlock(&lbat_mutex);
 		return IRQ_NONE;
 	}
-	mutex_lock(&lbat_mutex);
 
 	user = cur_lv_ptr->user;
 	pr_info("[%s] user:%s, cur_thd_volt=%d\n", __func__, user->name, cur_lv_ptr->thd_volt);
@@ -980,20 +1031,21 @@ static int pmic_lbat_service_probe(struct platform_device *pdev)
 	/* get LBAT r_ratio */
 	r_ratio_node_name = lbat_regs->r_ratio_node_name ? lbat_regs->r_ratio_node_name : "batadc";
 	np = of_find_node_by_name(pdev->dev.parent->of_node, r_ratio_node_name);
-	if (!np)
+	if (!np) {
 		r_ratio_node_name = lbat_regs->legacy_r_ratio_node_name ?
 				    lbat_regs->legacy_r_ratio_node_name : "batadc";
-
-	np = of_find_node_by_name(pdev->dev.parent->of_node, r_ratio_node_name);
+		np = of_find_node_by_name(pdev->dev.parent->of_node, r_ratio_node_name);
+	}
 	if (!np) {
-		dev_notice(&pdev->dev, "get %s node fail\n", r_ratio_node_name);
+		dev_notice(&pdev->dev, "get %s node fail, using default r_ratio\n", r_ratio_node_name);
 		r_ratio[0] = DEF_R_RATIO_0;
 		r_ratio[1] = DEF_R_RATIO_1;
-		return 0;
+	} else {
+		ret = of_property_read_u32_array(np, "resistance-ratio", r_ratio, 2);
+		if (ret < 0)
+			dev_notice(&pdev->dev, "get resistance-ratio fail\n");
+		of_node_put(np);
 	}
-	ret = of_property_read_u32_array(np, "resistance-ratio", r_ratio, 2);
-	if (ret < 0)
-		dev_notice(&pdev->dev, "get resistance-ratio fail\n");
 	dev_info(&pdev->dev, "r_ratio = %d/%d\n", r_ratio[0], r_ratio[1]);
 
 	/* bat_h/bat_l IRQ */
@@ -1033,13 +1085,17 @@ static int pmic_lbat_service_probe(struct platform_device *pdev)
 
 static int __maybe_unused lbat_service_suspend(struct device *d)
 {
+	mutex_lock(&lbat_mutex);
 	lbat_irq_disable();
+	mutex_unlock(&lbat_mutex);
 	return 0;
 }
 
 static int __maybe_unused lbat_service_resume(struct device *d)
 {
+	mutex_lock(&lbat_mutex);
 	lbat_irq_enable();
+	mutex_unlock(&lbat_mutex);
 	return 0;
 }
 

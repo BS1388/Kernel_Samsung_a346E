@@ -427,14 +427,12 @@ static const struct proc_ops sec_debug_reset_rwc_proc_fops = {
 
 static int set_debug_reset_extra_info_proc_show(struct seq_file *m, void *v)
 {
-	char buf[SZ_1K];
-
 	if (!sec_debug_extra_info_buf)
 		return -ENOENT;
 
 	sec_debug_store_extra_info_A();
-	memcpy(buf, sec_debug_extra_info_buf, SZ_1K);
-	seq_printf(m, "%s", buf);
+	seq_printf(m, "%.*s", (int)strnlen(sec_debug_extra_info_buf, SZ_2K),
+		   sec_debug_extra_info_buf);
 
 	return 0;
 }

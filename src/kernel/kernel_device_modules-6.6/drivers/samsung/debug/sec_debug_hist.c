@@ -40,6 +40,8 @@ static void sec_debug_history_base_init(void)
 	struct reserved_mem *rmem;
 
 	rmem = secdbg_log_get_rmem("samsung,secdbg-debug-history");
+	if (!rmem)
+		return;
 
 	dhist_base = rmem->base;
 	dhist_size = rmem->size;

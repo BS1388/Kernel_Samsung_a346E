@@ -290,6 +290,10 @@ err_device:
 err_class:
 	unregister_chrdev(secdbg_pmsg_major, PMSG_NAME);
 err:
+	if (logger.buffer) {
+		vfree(logger.buffer);
+		logger.buffer = NULL;
+	}
 	pr_info("secdbg_init_pmsg: Register pmsg0 failed\n");
 	return;
 }
@@ -324,6 +328,8 @@ int secdbg_pmsg_log_init(void)
 	struct reserved_mem *rmem;
 
 	rmem = secdbg_log_get_rmem("samsung,secdbg-pmsg-log");
+	if (!rmem)
+		return -ENODEV;
 
 	secdbg_pmsg_base = rmem->base;
 	secdbg_pmsg_size = rmem->size;

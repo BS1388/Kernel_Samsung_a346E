@@ -473,6 +473,7 @@ static int mt6360_regulator_probe(struct platform_device *pdev)
 
 	if (fwnode && fwnode_property_read_u32(fwnode, "sdcard-hlact", &sdcard_hlact))
 		dev_info(mrd->dev, "Failed to parse sdcard-hlact, keep default(1: hlact)\n");
+	fwnode_handle_put(fwnode);
 
 	ret = regmap_update_bits(mrd->regmap, MT6360_REG_LDO5CTRL0, MT6360_MASK_SDCARD_HLACT,
 				 sdcard_hlact ? MT6360_MASK_SDCARD_HLACT : 0);

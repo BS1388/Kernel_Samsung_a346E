@@ -825,7 +825,7 @@ static int __used pt_check_power_off(void)
 static void __used pt_set_shutdown_condition(void)
 {
 	static struct power_supply *bat_psy;
-	union power_supply_propval prop;
+	union power_supply_propval prop = {0};
 	int ret;
 
 	if (IS_ERR_OR_NULL(bat_psy)) {
@@ -879,7 +879,7 @@ int pt_psy_event(struct notifier_block *nb, unsigned long event, void *v)
 {
 	int ret = 0, soc = 2;
 	struct power_supply *psy = v;
-	union power_supply_propval val;
+	union power_supply_propval val = {0};
 
 	if (!lbat_data || !psy || !psy->desc || !psy->desc->name)
 		return NOTIFY_DONE;
@@ -924,6 +924,7 @@ static void pt_notify_init(struct platform_device *pdev)
 			dev_notice(&pdev->dev, "failed to get atag,boot\n");
 		else
 			dev_notice(&pdev->dev, "bootmode:0x%x\n", lbat_data->tag->bootmode);
+		of_node_put(np);
 	}
 
 	init_waitqueue_head(&lbat_data->notify_waiter);
@@ -946,7 +947,7 @@ static void pt_notify_init(struct platform_device *pdev)
 static void psy_handler(struct work_struct *work)
 {
 	struct power_supply *psy;
-	union power_supply_propval val;
+	union power_supply_propval val = {0};
 	int ret, temp, temp_stage, temp_thd, cycle = 0, i, aging_stage = 0;
 	static int last_temp = MAX_INT;
 	bool loop;
@@ -1004,6 +1005,7 @@ static void psy_handler(struct work_struct *work)
 	last_temp = temp;
 
 	if (lbat_data->aging_max_stage > 0) {
+		val.intval = 0;
 		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CYCLE_COUNT, &val);
 		if (!ret)
 			cycle = val.intval;

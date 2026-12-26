@@ -46,7 +46,16 @@ extern void register_hook_init_log(void (*func)(const char *str, size_t size));
 
 void secdbg_hook_init_log(const char *str, size_t size)
 {
-	int len;
+	size_t len;
+
+	if (!buf_ptr || !buf_size || !size)
+		return;
+
+	if (size >= buf_size) {
+		str += size - buf_size;
+		size = buf_size;
+		buf_idx = 0;
+	}
 
 	if (buf_idx + size > buf_size) {
 		len = buf_size - buf_idx;
@@ -89,6 +98,8 @@ int secdbg_init_log_init(void)
 	struct reserved_mem *rmem;
 
 	rmem = secdbg_log_get_rmem("samsung,secdbg-init-log");
+	if (!rmem)
+		return -ENODEV;
 
 	init_log_base = rmem->base;
 	init_log_size = rmem->size;

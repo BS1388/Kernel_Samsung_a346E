@@ -62,7 +62,7 @@ extern bool g_bt_trace_pt;
 extern struct btmtk_btif_dev g_btif_dev;
 extern void bthost_debug_init(void);
 extern void bthost_debug_save(uint32_t id, uint32_t value, char* desc);
-static struct semaphore wr_mtx, rd_mtx;
+static struct semaphore wr_mtx, rd_mtx, ioc_mtx;
 static struct bt_wake_lock bt_wakelock;
 /* Wait queue for poll and read */
 static wait_queue_head_t inq;
@@ -406,6 +406,10 @@ OUT:
 
 int _ioctl_copy_evt_to_buf(uint8_t *buf, int len)
 {
+	if (!buf || len < 0)
+		return -EINVAL;
+	if (len > (int)(sizeof(ioc_buf) - 1))
+		len = sizeof(ioc_buf) - 1;
 	BTMTK_INFO("%s", __func__);
 	memset(ioc_buf, 0x00, sizeof(ioc_buf));
 	ioc_buf[0] = 0x04; // evt packet type
@@ -419,6 +423,7 @@ static long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long
 	int32_t retval = 0;
 	BTMTK_INFO("%s: cmd[0x%08x]", __func__, cmd);
 
+	down(&ioc_mtx);
 	memset(ioc_buf, 0x00, sizeof(ioc_buf));
 	switch (cmd) {
 	case COMBO_IOCTL_BT_HOST_DEBUG:
@@ -429,6 +434,8 @@ static long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long
 			retval = -EFAULT;
 		else {
 			uint32_t* pint32 = (uint32_t*)&ioc_buf[0];
+
+			ioc_buf[IOCTL_BT_HOST_DEBUG_BUF_SIZE - 1] = '\0';
 			BTMTK_INFO("%s: id[%x], value[0x%08x], desc[%s]", __func__, pint32[0], pint32[1], &ioc_buf[8]);
 			bthost_debug_save(pint32[0], pint32[1], (char*)&ioc_buf[8]);
 		}
@@ -440,7 +447,9 @@ static long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long
 		if (copy_from_user(ioc_buf, (uint8_t __user*)arg, IOCTL_BT_HOST_INTTRX_SIZE))
 			retval = -EFAULT;
 		else {
-			BTMTK_INFO_RAW(ioc_buf, ioc_buf[3] + 4, "%s: len[%d] TX: ", __func__, ioc_buf[3] + 4);
+			int tx_len = min_t(int, (int)ioc_buf[3] + 4, IOCTL_BT_HOST_INTTRX_SIZE);
+
+			BTMTK_INFO_RAW(ioc_buf, tx_len, "%s: len[%d] TX: ", __func__, tx_len);
 			/* DynamicAdjustTxPower function */
 			if (ioc_buf[0] == 0x01 && ioc_buf[1] == 0x2D && ioc_buf[2] == 0xFC) {
 				if (btmtk_inttrx_DynamicAdjustTxPower(ioc_buf[4], ioc_buf[5], _ioctl_copy_evt_to_buf, TRUE) == 0) {
@@ -454,6 +463,7 @@ static long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long
 	default:
 		break;
 	}
+	up(&ioc_mtx);
 
 	return retval;
 }
@@ -530,6 +540,7 @@ int BT_init(void)
 
 	sema_init(&wr_mtx, 1);
 	sema_init(&rd_mtx, 1);
+	sema_init(&ioc_mtx, 1);
 	init_waitqueue_head(&inq);
 
 	/* Initialize wake lock for I/O operation */

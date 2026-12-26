@@ -52,6 +52,8 @@ static void sec_debug_auto_comment_base_init(void)
 	struct reserved_mem *rmem;
 
 	rmem = secdbg_log_get_rmem("samsung,secdbg-auto-comment");
+	if (!rmem)
+		return;
 
 	sec_auto_comment_base = rmem->base;
 	auto_comment_buf = (char *)phys_to_virt(sec_auto_comment_base);

@@ -251,7 +251,7 @@ void register_dlpt_notify(dlpt_callback dlpt_cb,
 			  __func__, prio_val);
 		return;
 	}
-	dlptcb_tb[prio_val].dlptcb = dlpt_cb;
+	WRITE_ONCE(dlptcb_tb[prio_val].dlptcb, dlpt_cb);
 	pr_info("[%s] prio_val=%d\n", __func__, prio_val);
 
 	if (dlpt.imix != 0) {
@@ -281,7 +281,7 @@ static int dlpt_get_rgs_chrdet(void)
 static struct power_supply *get_mtk_gauge_psy(void)
 {
 	static struct power_supply *psy;
-	union power_supply_propval prop;
+	union power_supply_propval prop = {0};
 	int ret;
 
 	if (!psy) {
@@ -320,7 +320,7 @@ static void dlpt_update_imix(int imix)
 static int dlpt_get_uisoc(void)
 {
 	struct power_supply *psy;
-	union power_supply_propval prop;
+	union power_supply_propval prop = {0};
 	int ret;
 
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
@@ -415,8 +415,10 @@ static void exec_dlpt_callback(int imix)
 	int i;
 
 	for (i = 0; i < DLPTCB_MAX_NUM; i++) {
-		if (dlptcb_tb[i].dlptcb)
-			dlptcb_tb[i].dlptcb(imix);
+		dlpt_callback cb = READ_ONCE(dlptcb_tb[i].dlptcb);
+
+		if (cb)
+			cb(imix);
 	}
 }
 

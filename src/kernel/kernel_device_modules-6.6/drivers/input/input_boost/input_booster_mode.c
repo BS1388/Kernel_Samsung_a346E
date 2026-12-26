@@ -60,6 +60,9 @@ bool is_validate_uniqid(unsigned int uniq_id);
 struct t_ib_target* find_update_target(int uniq_id, int res_id);
 long get_qos_value(int res_id);
 void remove_ib_instance(struct t_ib_info* ib);
+static bool detach_ib_instance(struct t_ib_info *target_ib);
+static void free_detached_ib_instance(struct t_ib_info *target_ib,
+				      struct work_struct *self_work);
 
 void trigger_input_booster(struct work_struct *work)
 {
@@ -114,7 +117,8 @@ void trigger_input_booster(struct work_struct *work)
 
 		// When create ib instance, insert resource info in qos list with value 0.
 		for (res_type = 0; res_type < allowed_res_count; res_type++) {
-			if (allowed_resources[res_type] > max_resource_count) {
+			if (allowed_resources[res_type] < 0 ||
+			    allowed_resources[res_type] >= max_resource_count) {
 				pr_err(ITAG" allow res num(%d) exceeds over max res count\n",
 					allowed_resources[res_type]);
 				continue;
@@ -340,6 +344,8 @@ void press_timeout_func(struct work_struct* work)
 	long qos_values[MAX_RES_COUNT] = {0, };
 	long rel_flags[MAX_RES_COUNT] = {0, };
 
+	bool detached = false;
+
 	mutex_lock(&sip_rel_lock);
 	if (target_ib->ib_dt->tail_time != 0) {
 		mutex_lock(&target_ib->lock);
@@ -385,9 +391,11 @@ void press_timeout_func(struct work_struct* work)
 		ib_set_booster(qos_values);
 		mutex_unlock(&rel_ib_lock);
 
-		remove_ib_instance(target_ib);
+		detached = detach_ib_instance(target_ib);
 	}
 	mutex_unlock(&sip_rel_lock);
+	if (detached)
+		free_detached_ib_instance(target_ib, work);
 
 }
 
@@ -503,8 +511,13 @@ void release_timeout_func(struct work_struct* work)
 	ib_set_booster(qos_values);
 	mutex_unlock(&rel_ib_lock);
 
-	remove_ib_instance(target_ib);
-	mutex_unlock(&sip_rel_lock);
+	{
+		bool detached = detach_ib_instance(target_ib);
+
+		mutex_unlock(&sip_rel_lock);
+		if (detached)
+			free_detached_ib_instance(target_ib, work);
+	}
 
 }
 
@@ -549,9 +562,9 @@ long get_qos_value(int res_id)
 	return ret_val;
 }
 
-void remove_ib_instance(struct t_ib_info* target_ib)
+static bool detach_ib_instance(struct t_ib_info *target_ib)
 {
-	struct t_ib_info* ib = NULL;
+	struct t_ib_info *ib = NULL;
 	int ib_exist = 0;
 
 	//Check if target instance exists in the list or not.
@@ -566,18 +579,36 @@ void remove_ib_instance(struct t_ib_info* target_ib)
 	if (!ib_exist) {
 		spin_unlock(&write_ib_lock);
 		pr_err(ITAG" Del Ib Fail Id : %d\n", target_ib->uniq_id);
-	} else {
-		list_del_rcu(&(target_ib->list));
-		spin_unlock(&write_ib_lock);
-		synchronize_rcu();
-		pr_info(ITAG" Del Ib Instance's Id : %d\n", target_ib->uniq_id);
-		mutex_lock(&mem_lock);
-		if (target_ib != NULL) {
-			kfree(target_ib);
-			target_ib = NULL;
-		}
-		mutex_unlock(&mem_lock);
+		return false;
 	}
+
+	list_del_rcu(&(target_ib->list));
+	spin_unlock(&write_ib_lock);
+	return true;
+}
+
+static void free_detached_ib_instance(struct t_ib_info *target_ib,
+				      struct work_struct *self_work)
+{
+	synchronize_rcu();
+	if (self_work != &target_ib->ib_state_work[IB_HEAD])
+		cancel_work_sync(&target_ib->ib_state_work[IB_HEAD]);
+	if (self_work != &target_ib->ib_state_work[IB_TAIL])
+		cancel_work_sync(&target_ib->ib_state_work[IB_TAIL]);
+	if (self_work != &target_ib->ib_timeout_work[IB_HEAD].work)
+		cancel_delayed_work_sync(&target_ib->ib_timeout_work[IB_HEAD]);
+	if (self_work != &target_ib->ib_timeout_work[IB_TAIL].work)
+		cancel_delayed_work_sync(&target_ib->ib_timeout_work[IB_TAIL]);
+	pr_info(ITAG" Del Ib Instance's Id : %d\n", target_ib->uniq_id);
+	mutex_lock(&mem_lock);
+	kfree(target_ib);
+	mutex_unlock(&mem_lock);
+}
+
+void remove_ib_instance(struct t_ib_info *target_ib)
+{
+	if (detach_ib_instance(target_ib))
+		free_detached_ib_instance(target_ib, NULL);
 }
 
 unsigned int create_uniq_id(int type, int code, int slot)
@@ -717,6 +748,11 @@ int parse_device_info(struct device_node* np, struct t_ib_device_tree* ib_device
 		struct device_node* resource_node = of_find_compatible_node(cnp, NULL, "resource");
 
 		ib_dt->res = kzalloc(ib_res_size * max_resource_count, GFP_KERNEL);
+		if (!ib_dt->res) {
+			of_node_put(resource_node);
+			of_node_put(cnp);
+			return -ENOMEM;
+		}
 		for (i = 0; i < max_resource_count; ++i){
 			ib_dt->res[i].res_id = -1;
 		}
@@ -728,7 +764,8 @@ int parse_device_info(struct device_node* np, struct t_ib_device_tree* ib_device
 			pr_info(ITAG" res_id(%d) result(%d)\n", res_id, result);
 			if (result == 0 || result == -1) continue;
 
-			if (!(allowed_mask & (1<<res_id))) {
+			if (res_id < 0 || res_id >= max_resource_count ||
+			    res_id >= 32 || !(allowed_mask & (1 << res_id))) {
 				pr_err(ITAG" res_id(%d) is not allowed res\n", res_id);
 				continue;
 			}
@@ -745,6 +782,9 @@ int parse_device_info(struct device_node* np, struct t_ib_device_tree* ib_device
 
 			if (inputbooster_size != 2) {
 				pr_err(ITAG" inputbooster size must be 2!\n");
+				of_node_put(child_resource_node);
+				of_node_put(resource_node);
+				of_node_put(cnp);
 				return -1; // error
 			}
 
@@ -759,20 +799,29 @@ int parse_device_info(struct device_node* np, struct t_ib_device_tree* ib_device
 				}
 			}
 		}
+		of_node_put(resource_node);
 
 		ib_dt->label = of_get_property(cnp, "input_booster,label", NULL);
 		pr_info(ITAG"ib_dt->label : %s\n", ib_dt->label);
 
 		if (of_property_read_u32(cnp, "input_booster,type", &ib_dt->type)) {
 			pr_err(ITAG" Failed to get type property\n");
+			of_node_put(cnp);
 			break;
 		}
 		if (of_property_read_u32(cnp, "input_booster,head_time", &ib_dt->head_time)) {
 			pr_err(ITAG" Fail Get Head Time\n");
+			of_node_put(cnp);
 			break;
 		}
 		if (of_property_read_u32(cnp, "input_booster,tail_time", &ib_dt->tail_time)) {
 			pr_err(ITAG" Fail Get Tail Time\n");
+			of_node_put(cnp);
+			break;
+		}
+		if (device_count >= MAX_DEVICE_TYPE_NUM) {
+			pr_err(ITAG" device_count(%d) exceeds MAX_DEVICE_TYPE_NUM\n", device_count);
+			of_node_put(cnp);
 			break;
 		}
 		//Init all type of ib list.
@@ -786,7 +835,7 @@ int parse_device_info(struct device_node* np, struct t_ib_device_tree* ib_device
 void input_booster_init(void)
 {
 	// ********** Load Frequency data from DTSI **********
-	struct device_node* np;
+	struct device_node* np = NULL;
 	int i;
 
 	int ib_dt_size = sizeof(struct t_ib_device_tree);
@@ -849,18 +898,23 @@ void input_booster_init(void)
 	}
 
 // Get Needed Information from dtsi
-	result = sscanf((of_get_property(np, "max_resource_count",
-			NULL)), "%d", &max_resource_count);
-	if (!result) {
-		pr_err(ITAG"max_resource_count value parsing fail\n");
-		goto out;
-	}
+	{
+		const char *prop;
 
-	result = sscanf((of_get_property(np, "max_cluster_count",
-			NULL)), "%d", &max_cluster_count);
-	if (!result) {
-		pr_err(ITAG"max_cluster_count value parsing fail\n");
-		goto out;
+		prop = of_get_property(np, "max_resource_count", NULL);
+		result = prop ? sscanf(prop, "%d", &max_resource_count) : 0;
+		if (result != 1 || max_resource_count <= 0 ||
+		    max_resource_count > MAX_RES_COUNT) {
+			pr_err(ITAG"max_resource_count value parsing fail\n");
+			goto out;
+		}
+
+		prop = of_get_property(np, "max_cluster_count", NULL);
+		result = prop ? sscanf(prop, "%d", &max_cluster_count) : 0;
+		if (result != 1 || max_cluster_count <= 0) {
+			pr_err(ITAG"max_cluster_count value parsing fail\n");
+			goto out;
+		}
 	}
 
 	pr_info(ITAG" resource size : %d, cluster count : %d\n",
@@ -939,6 +993,8 @@ void input_booster_init(void)
 	//ib_dt_grp = kzalloc(sizeof(t_ib_device_tree*) * num_of_mode, GFP_KERNEL);
 	pr_info(ITAG" %s : Total IB Mode Cnt : %d\n", __func__, num_of_mode);
 	ib_boost_modes = kzalloc(sizeof(struct t_ib_boost_mode) * num_of_mode, GFP_KERNEL);
+	if (!ib_boost_modes)
+		goto out;
 
 // ib_boost_modes Init
 	struct device_node* cnp;
@@ -965,12 +1021,15 @@ void input_booster_init(void)
 			kzalloc(ib_dt_size * ib_boost_modes[boost_mode].dt_count, GFP_KERNEL);
 		if (ib_dt == NULL) {
 			pr_err(ITAG" Mode[%d] ib_dt mem alloc fail\n", boost_mode);
+			of_node_put(cnp);
 			goto out;
 		}
 
 		result = parse_device_info(cnp, ib_dt);
-		if (result < 0)
+		if (result < 0) {
+			of_node_put(cnp);
 			goto out;
+		}
 
 		for (i=0; i<ib_boost_modes[boost_mode].dt_count; i++) {
 			//Masking all device types in current mode
@@ -983,13 +1042,16 @@ void input_booster_init(void)
 	}
 
 	ib_init_succeed = is_ib_init_succeed();
-	ib_init_succeed = input_booster_init_vendor();
+	if (ib_init_succeed)
+		ib_init_succeed = input_booster_init_vendor();
 
 	if (ib_init_succeed)
 		ib_handle_highwq = alloc_workqueue("ib_unbound_high_wq", WQ_UNBOUND | WQ_HIGHPRI,
 					 MAX_IB_COUNT);
 
 out:
+	if (np)
+		of_node_put(np);
 	// ********** Initialize Sysfs **********
 	{
 		struct class* sysfs_class;

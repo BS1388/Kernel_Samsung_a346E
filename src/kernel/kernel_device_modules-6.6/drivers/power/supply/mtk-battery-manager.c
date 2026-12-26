@@ -1397,8 +1397,12 @@ static int bs_psy_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN:
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
-		val->intval = gauge_get_int_property(bm->gm1,
-			GAUGE_PROP_BATTERY_VOLTAGE);
+		if (val->intval == SEC_BATTERY_VOLTAGE_MV)
+			val->intval = gauge_get_int_property(bm->gm1,
+				GAUGE_PROP_BATTERY_VOLTAGE);
+		else
+			val->intval = gauge_get_int_property(bm->gm1,
+				GAUGE_PROP_BATTERY_VOLTAGE) * 1000;
 		break;
 	case POWER_SUPPLY_EXT_PROP_MIN ... POWER_SUPPLY_EXT_PROP_MAX:
 		switch (ext_psp) {

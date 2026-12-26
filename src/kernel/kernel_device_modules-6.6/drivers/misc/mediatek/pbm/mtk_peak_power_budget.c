@@ -811,7 +811,7 @@ static int __used get_sys_power_budget(int ocv, int rdc, int rac, int ocp, int u
 static void bat_handler(struct work_struct *work)
 {
 	struct power_supply *psy = pb.psy;
-	union power_supply_propval val;
+	union power_supply_propval val = {0};
 	static int last_soc = MAX_VALUE, last_temp = MAX_VALUE, last_uisoc = MAX_VALUE, last_combo0_uisoc = MAX_VALUE;
 	static unsigned int last_aging_stage;
 	unsigned int temp_stage, uisoc_stage, aging_stage = 0;
@@ -842,6 +842,7 @@ static void bat_handler(struct work_struct *work)
 	if (soc == 0)
 		return;
 
+	val.intval = 0;
 	ret = power_supply_get_property(psy_mtk, POWER_SUPPLY_PROP_ENERGY_FULL, &val);
 	if (ret)
 		qmax = 0;
@@ -856,6 +857,7 @@ static void bat_handler(struct work_struct *work)
 #endif
 		return;
 
+	val.intval = 0;
 	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &val);
 	if (ret)
 		return;
@@ -865,11 +867,13 @@ static void bat_handler(struct work_struct *work)
 
 	cycle = 0;
 	if (pb.aging_max_stage > 0) {
+		val.intval = 0;
 		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CYCLE_COUNT, &val);
 		if (!ret)
 			cycle = val.intval;
 	}
 
+	val.intval = 0;
 	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY, &val);
 		if (ret)
 			return;

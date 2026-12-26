@@ -90,7 +90,7 @@ static int uisoc = -1;
 
 static unsigned int ma_to_mw(unsigned int bat_cur)
 {
-	union power_supply_propval prop;
+	union power_supply_propval prop = {0};
 	struct power_supply *psy;
 	int ret;
 	unsigned int bat_vol, ret_val;
@@ -500,7 +500,7 @@ void pbm_check_and_run_polling(int uisoc, int pbm_stop)
 int pbm_psy_event(struct notifier_block *nb, unsigned long event, void *v)
 {
 	struct power_supply *psy = v;
-	union power_supply_propval val;
+	union power_supply_propval val = {0};
 	int ret;
 
 	if (!psy || !psy->desc || !psy->desc->name)

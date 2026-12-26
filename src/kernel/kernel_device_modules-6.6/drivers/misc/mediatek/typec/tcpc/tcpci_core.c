@@ -514,7 +514,7 @@ static void bat_update_work_func(struct work_struct *work)
 {
 	struct tcpc_device *tcpc = container_of(work,
 		struct tcpc_device, bat_update_work.work);
-	union power_supply_propval value;
+	union power_supply_propval value = {0};
 	int ret;
 
 	ret = power_supply_get_property(
@@ -526,6 +526,7 @@ static void bat_update_work_func(struct work_struct *work)
 	} else
 		TCPC_ERR("%s get battery capacity fail\n", __func__);
 
+	value.intval = 0;
 	ret = power_supply_get_property(tcpc->bat_psy,
 		POWER_SUPPLY_PROP_STATUS, &value);
 	if (ret == 0) {

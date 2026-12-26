@@ -563,7 +563,7 @@ static void fuel_gauge_handler(struct work_struct *work)
 {
 	int curr, volt, cap;
 	struct power_supply *psy;
-	union power_supply_propval val;
+	union power_supply_propval val = {0};
 
 	if (!fuel_gauge_enable)
 		return;
@@ -579,11 +579,14 @@ static void fuel_gauge_handler(struct work_struct *work)
 	power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_NOW, &val);
 	volt = val.intval;
 
+	val.intval = 0;
 	power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY, &val);
 	cap = val.intval;
 
+	val.intval = 0;
 	power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_NOW, &val);
 	curr = val.intval;
+	power_supply_put(psy);
 
 	curr = curr/1000;
 	volt = volt/1000;
