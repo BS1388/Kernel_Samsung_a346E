@@ -88,6 +88,10 @@ sed -i '/^# >>> a346e-ci$/,/^# <<< a346e-ci$/d' "$gki"
   echo "# <<< a346e-ci"
 } >> "$gki"
 
+# Device defconfigs re-enable ETM4X (breaks with AutoFDO); disable it there too.
+sed -i 's/^CONFIG_CORESIGHT_SOURCE_ETM4X=.*/# CONFIG_CORESIGHT_SOURCE_ETM4X is not set/' \
+  "$SRC"/kernel/kernel_device_modules-6.6/arch/arm64/configs/*defconfig
+
 profile="$SRC/kernel/Google-FDO/kernel.afdo"
 [ "$(stat -c%s "$profile" 2>/dev/null || echo 0)" -gt 1000000 ] \
   || { echo "error: AutoFDO profile missing or invalid: $profile" >&2; exit 1; }
