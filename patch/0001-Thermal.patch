@@ -269,7 +269,7 @@ diff --git a/kernel-6.6/kernel/module/main.c b/kernel-6.6/kernel/module/main.c
 index acd237bf6..9a8cdb6ad 100644
 --- a/kernel-6.6/kernel/module/main.c
 +++ b/kernel-6.6/kernel/module/main.c
-@@ -2486,6 +2486,87 @@ int __weak module_finalize(const Elf_Ehdr *hdr,
+@@ -2486,6 +2486,85 @@ int __weak module_finalize(const Elf_Ehdr *hdr,
  	return 0;
  }
  
@@ -355,7 +355,7 @@ index acd237bf6..9a8cdb6ad 100644
  static int post_relocation(struct module *mod, const struct load_info *info)
  {
  	/* Sort exception table now relocations are done. */
-@@ -2980,6 +3061,10 @@ static int load_module(struct load_info *info, const char __user *uargs,
+@@ -2980,6 +3059,10 @@ static int load_module(struct load_info *info, const char __user *uargs,
  	if (err < 0)
  		goto free_modinfo;
  
