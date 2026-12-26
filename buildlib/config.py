@@ -1,7 +1,7 @@
 """Defconfig, merge_config and olddefconfig stages."""
 from __future__ import annotations
 
-from buildlib.paths import Paths
+from buildlib.paths import REPO_ROOT, Paths
 from buildlib.runner import Runner
 from buildlib.toolchain import (
     DEFCONFIG_OVERLAYS,
@@ -21,6 +21,12 @@ def defconfig_fragments(paths: Paths) -> list[str]:
 
 
 def run_config(runner: Runner, paths: Paths, jobs: int) -> None:
+    apply_sh = REPO_ROOT / "patch" / "kernel-6.6" / "apply.sh"
+    if apply_sh.is_file():
+        runner.run_step(
+            "config-patches",
+            ["bash", str(apply_sh), str(paths.ksrc)],
+        )
     args = make_args(paths, paths.out_dir, jobs)
     runner.run_step(
         "config-defconfig",

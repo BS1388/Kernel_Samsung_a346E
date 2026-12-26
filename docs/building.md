@@ -50,8 +50,8 @@ KNOWN_MISSING, KNOWN_INERT_CONFLICTS, KNOWN_CONFLICTS, EXPANDED_MODULES,
 SUPPLEMENTARY_SYMBOLS, DEVICE_MODULES, ISP_VARIANT_SYMBOLS.
 
 To add an entry, reproduce the failure, establish the cause with nm,
-__versions or a run-time check, add the entry with reason and date, rerun the
-stage, and record it in docs/known-issues.md.
+__versions or a run-time check, add the entry with reason and date in
+buildlib/known.py, and rerun the stage.
 
 KNOWN_MISSING applies only when the failing path is a dangling symlink whose
 target lies outside the module's own source directory. Other failures stay

@@ -201,6 +201,18 @@ void *queue_pop(struct queue *queue)
 	return data;
 }
 
+int32_t queue_size(struct queue *queue)
+{
+	unsigned long flag;
+	int32_t size;
+
+	spin_lock_irqsave(&queue->lock, flag);
+	size = queue->size;
+	spin_unlock_irqrestore(&queue->lock, flag);
+
+	return size;
+}
+
 bool queue_empty(struct queue *queue)
 {
 	unsigned long flag;
@@ -215,7 +227,12 @@ bool queue_empty(struct queue *queue)
 
 int32_t queue_deinit(struct queue *queue)
 {
+	unsigned long flag;
+
+	spin_lock_irqsave(&queue->lock, flag);
 	queue->init = false;
+	spin_unlock_irqrestore(&queue->lock, flag);
+
 	return 0;
 }
 

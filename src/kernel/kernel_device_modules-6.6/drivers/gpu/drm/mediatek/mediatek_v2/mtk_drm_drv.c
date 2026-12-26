@@ -12085,8 +12085,11 @@ static int mtk_drm_sys_suspend(struct device *dev)
 
 	private->suspend_state = drm_atomic_helper_suspend(drm);
 	if (IS_ERR(private->suspend_state)) {
+		int ret = PTR_ERR(private->suspend_state);
+
+		private->suspend_state = NULL;
 		drm_kms_helper_poll_enable(drm);
-		return PTR_ERR(private->suspend_state);
+		return ret;
 	}
 OUT:
 #ifdef MTK_DRM_FENCE_SUPPORT
@@ -12106,7 +12109,8 @@ static int mtk_drm_sys_resume(struct device *dev)
 	if (!drm)
 		return 0;
 
-	if (!private->suspend_state) {
+	if (IS_ERR_OR_NULL(private->suspend_state)) {
+		private->suspend_state = NULL;
 		DDPINFO("suspend_state is null\n");
 		return 0;
 	}

@@ -33,7 +33,7 @@ def check_disk(paths: Paths, name: str) -> None:
     """Stop before a step when free space drops below MIN_FREE_MB."""
     paths.log_dir.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(
-        ["df", "-m", str(paths.build_root)], capture_output=True, text=True
+        ["df", "-Pm", str(paths.build_root)], capture_output=True, text=True
     )
     if done.returncode != 0:
         raise BuildError(f"df failed for {paths.build_root}: {done.stderr.strip()}")
@@ -41,7 +41,11 @@ def check_disk(paths: Paths, name: str) -> None:
     lines = done.stdout.strip().splitlines()
     if len(lines) < 2:
         raise BuildError(f"unexpected df output for {paths.build_root}")
-    available = int(lines[-1].split()[3])
+    fields = lines[-1].split()
+    try:
+        available = int(fields[3])
+    except (IndexError, ValueError) as exc:
+        raise BuildError(f"unexpected df output for {paths.build_root}") from exc
     if available < MIN_FREE_MB:
         raise BuildError(
             f"free space {available} MB below {MIN_FREE_MB} MB at {paths.build_root}"

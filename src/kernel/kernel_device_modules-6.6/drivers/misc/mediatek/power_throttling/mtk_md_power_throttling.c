@@ -166,18 +166,18 @@ static int __used md_limit_default_setting(struct device *dev, enum md_pt_type t
 static int __used parse_md_limit_table(struct device *dev)
 {
 	struct device_node *np = dev->of_node;
-	int i, j, num, ret;
+	int i, j, num = 0, ret;
 	struct md_pt_priv *pt_info_p;
 	char buf[32];
 
-	for (i = 0; i < POWER_THROTTLING_TYPE_MAX; i++) {
+	for (i = 0; i < POWER_THROTTLING_TYPE_MAX && i < ARRAY_SIZE(md_pt_info); i++) {
 		pt_info_p = &md_pt_info[i];
 		ret = of_property_read_u32(np, pt_info_p->max_lv_name, &num);
 		if (ret < 0) {
 			ret = md_limit_default_setting(dev, i);
 			if (ret)
 				return ret;
-
+			continue;
 		} else if (num <= 0 || num > pt_info_p->max_lv) {
 			pt_info_p->max_lv = 0;
 			continue;

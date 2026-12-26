@@ -153,8 +153,11 @@ def expand_entries(
         reason, sub_units = spec
         stale = paths.build_root / entry.replace("../", "", 1) / "Module.symvers"
         if stale.is_file():
-            stale.unlink()
-            runner.log(f"  expand {entry}: removed stale merged table {stale}")
+            if runner.dry_run:
+                print(f"+ rm {stale}", flush=True)
+            else:
+                stale.unlink()
+                runner.log(f"  expand {entry}: removed stale merged table {stale}")
         runner.log(f"  expand {entry}: {len(sub_units)} units ({reason})")
         for unit in sub_units:
             runner.log(f"    unit {unit.entry}  [{unit.reason}]")

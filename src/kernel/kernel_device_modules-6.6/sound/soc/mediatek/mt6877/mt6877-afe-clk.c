@@ -213,19 +213,19 @@ int mt6877_afe_enable_clock(struct mtk_base_afe *afe)
 	if (ret) {
 		dev_info(afe->dev, "%s clk_prepare_enable %s fail %d\n",
 			__func__, aud_clks[CLK_INFRA_SYS_AUDIO], ret);
-		goto CLK_INFRA_SYS_AUDIO_ERR;
+		goto err_out;
 	}
 	ret = clk_prepare_enable(afe_priv->clk[CLK_INFRA_AUDIO_26M]);
 	if (ret) {
 		dev_info(afe->dev, "%s clk_prepare_enable %s fail %d\n",
 			__func__, aud_clks[CLK_INFRA_AUDIO_26M], ret);
-		goto CLK_INFRA_AUDIO_26M_ERR;
+		goto err_disable_infra_sys_audio;
 	}
 	ret = clk_prepare_enable(afe_priv->clk[CLK_MUX_AUDIO]);
 	if (ret) {
 		dev_info(afe->dev, "%s clk_prepare_enable %s fail %d\n",
 			__func__, aud_clks[CLK_MUX_AUDIO], ret);
-		goto CLK_MUX_AUDIO_ERR;
+		goto err_disable_infra_audio_26m;
 	}
 	ret = clk_set_parent(afe_priv->clk[CLK_MUX_AUDIO],
 			     afe_priv->clk[CLK_CLK26M]);
@@ -233,13 +233,13 @@ int mt6877_afe_enable_clock(struct mtk_base_afe *afe)
 		dev_info(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
 			__func__, aud_clks[CLK_MUX_AUDIO],
 			aud_clks[CLK_CLK26M], ret);
-		goto CLK_MUX_AUDIO_ERR;
+		goto err_disable_mux_audio;
 	}
 	ret = clk_prepare_enable(afe_priv->clk[CLK_MUX_AUDIOINTBUS]);
 	if (ret) {
 		dev_info(afe->dev, "%s clk_prepare_enable %s fail %d\n",
 			__func__, aud_clks[CLK_MUX_AUDIOINTBUS], ret);
-		goto CLK_MUX_AUDIO_INTBUS_ERR;
+		goto err_disable_mux_audio;
 	}
 	ret = mt6877_set_audio_int_bus_parent(afe, CLK_CLK26M);
 
@@ -247,22 +247,20 @@ int mt6877_afe_enable_clock(struct mtk_base_afe *afe)
 	if (ret) {
 		dev_info(afe->dev, "%s clk_prepare_enable %s fail %d\n",
 			__func__, aud_clks[CLK_AFE], ret);
-		goto CLK_AFE_ERR;
+		goto err_disable_mux_audio_intbus;
 	}
 
 	return 0;
 
-CLK_AFE_ERR:
-	clk_disable_unprepare(afe_priv->clk[CLK_AFE]);
-CLK_MUX_AUDIO_INTBUS_ERR:
+err_disable_mux_audio_intbus:
 	clk_disable_unprepare(afe_priv->clk[CLK_MUX_AUDIOINTBUS]);
-CLK_MUX_AUDIO_ERR:
+err_disable_mux_audio:
 	clk_disable_unprepare(afe_priv->clk[CLK_MUX_AUDIO]);
-CLK_INFRA_AUDIO_26M_ERR:
+err_disable_infra_audio_26m:
 	clk_disable_unprepare(afe_priv->clk[CLK_INFRA_AUDIO_26M]);
-CLK_INFRA_SYS_AUDIO_ERR:
+err_disable_infra_sys_audio:
 	clk_disable_unprepare(afe_priv->clk[CLK_INFRA_SYS_AUDIO]);
-
+err_out:
 	return ret;
 }
 

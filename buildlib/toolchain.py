@@ -60,6 +60,7 @@ _OVERRIDE_KEYS = (
     "OUT_DIR",
     "DEVICE_MODULES_REL_DIR",
     "CLANG_AUTOFDO_PROFILE",
+    "TARGET_BUILD_VARIANT",
 )
 
 
@@ -127,7 +128,19 @@ def check_toolchain(paths: Paths) -> None:
 
 
 def preflight(paths: Paths) -> None:
-    for program in ("clang", "make", "bash", "python3"):
+    for program in (
+        "clang",
+        "ld.lld",
+        "llvm-ar",
+        "llvm-nm",
+        "llvm-objcopy",
+        "llvm-objdump",
+        "llvm-strip",
+        "llvm-readelf",
+        "make",
+        "bash",
+        "python3",
+    ):
         which_or_fail(program)
     required = [
         paths.ksrc / "Makefile",
@@ -141,23 +154,28 @@ def preflight(paths: Paths) -> None:
             raise BuildError(f"required path missing: {path}")
 
 
+def _run_optional(command: list[str]) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(command, capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+
+
 def host_libcrypto() -> Path:
     """Locate the system libcrypto for kbuild host tools (sign-file, extract-cert)."""
     found: list[Path] = []
-    done = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True)
-    if done.returncode == 0:
+    done = _run_optional(["ldconfig", "-p"])
+    if done is None:
+        done = _run_optional(["/sbin/ldconfig", "-p"])
+    if done is not None and done.returncode == 0:
         for line in done.stdout.splitlines():
             if "libcrypto.so" in line and "=>" in line:
                 candidate = Path(line.split("=>", 1)[1].strip())
                 if candidate.is_file():
                     found.append(candidate)
     if not found:
-        pkg = subprocess.run(
-            ["pkg-config", "--variable=libdir", "libcrypto"],
-            capture_output=True,
-            text=True,
-        )
-        if pkg.returncode == 0 and pkg.stdout.strip():
+        pkg = _run_optional(["pkg-config", "--variable=libdir", "libcrypto"])
+        if pkg is not None and pkg.returncode == 0 and pkg.stdout.strip():
             for name in HOST_LIBCRYPTO_NAMES:
                 candidate = Path(pkg.stdout.strip()) / name
                 if candidate.is_file():
@@ -213,5 +231,6 @@ def environment(
     env["MTK_PLATFORM"] = env.get("MTK_PLATFORM", "mt6877")
     env["OUT_DIR"] = str(paths.out_dir)
     env["DEVICE_MODULES_REL_DIR"] = str(paths.dev_modules_rel)
+    env["TARGET_BUILD_VARIANT"] = env.get("TARGET_BUILD_VARIANT", "user")
     overrides = {key: env[key] for key in _OVERRIDE_KEYS}
     return env, overrides

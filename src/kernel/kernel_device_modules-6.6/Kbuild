@@ -152,7 +152,6 @@ obj-y += drivers/usb/typec/common/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT
 obj-y += drivers/muic/common/vt_muic/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT
 obj-y += drivers/sti/abc/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT
 obj-y += drivers/battery/charger/sm5451_charger/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT
-obj-y += drivers/samsung/pm/sec_thermistor/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT
 obj-y += drivers/vibrator/imagis/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT
 obj-y += drivers/input/misc/hall/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT
 obj-y += drivers/mstdrv/ # ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT

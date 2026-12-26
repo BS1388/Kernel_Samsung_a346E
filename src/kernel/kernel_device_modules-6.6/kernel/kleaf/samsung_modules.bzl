@@ -17,7 +17,7 @@ _device_modules = [
 	"drivers/samsung/sec_bootstat.ko",
 	"drivers/cpufreq/cpufreq_limit.ko",
     "mm/sec_mm/sec_mm.ko",
-	"drivers/input/input_booster/input_booster_lkm.ko",
+	"drivers/input/input_boost/input_booster_lkm.ko",
 	"drivers/samsung/pm/sec_pm_debug.ko",
     "sound/soc/samsung/sec_audio_sysfs.ko",
     "sound/soc/samsung/snd_debug_proc.ko",

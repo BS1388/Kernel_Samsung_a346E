@@ -116,6 +116,8 @@ def run_dist(runner: Runner, paths: Paths) -> None:
     if runner.dry_run:
         print_plan(paths)
         return
+    if paths.dist_dir.is_dir():
+        shutil.rmtree(paths.dist_dir)
     paths.dist_dir.mkdir(parents=True, exist_ok=True)
     copy_metadata(paths)
     objects, root = collect_objects(paths)

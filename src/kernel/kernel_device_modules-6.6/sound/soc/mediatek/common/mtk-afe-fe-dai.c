@@ -77,7 +77,7 @@ static bool is_semaphore_control_need(bool is_scp_sema_support)
 {
 	bool is_adsp_active = false;
 
-#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_AUDIODSP_SUPPORT)
 	is_adsp_active = is_adsp_feature_in_active();
 #endif
 

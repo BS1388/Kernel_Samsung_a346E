@@ -15,9 +15,6 @@
 #ifndef UFS_CMD_ERR
 #define UFS_CMD_ERR UFS_TM_ERR
 #endif
-#ifndef UFS_CMD_SEND
-#define UFS_CMD_SEND UFS_TM_SEND
-#endif
 
 #include <asm/unaligned.h>
 #include <trace/hooks/ufshcd.h>

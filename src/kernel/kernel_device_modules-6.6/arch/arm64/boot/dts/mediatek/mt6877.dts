@@ -9355,8 +9355,8 @@
 &pmic {
 	mt6359p_batoc_throttle: mtk_battery_oc_throttling {
 		compatible = "mediatek,mt6359p-battery_oc_throttling";
-		oc-thd-h = <7000>;
-		oc-thd-l = <5950>;
+		oc-thd-h = <5950>;
+		oc-thd-l = <7000>;
 	};
 };
 
