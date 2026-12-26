@@ -237,7 +237,7 @@ int pause_cpus(struct cpumask *cpus)
 	int cpu;
 	cpumask_t requested_cpus;
 	u64 start_time = sched_clock();
-	unsigned long flags;
+	unsigned long flags, drain_flags;
 #if IS_ENABLED(CONFIG_MTK_THERMAL_INTERFACE)
 	cpumask_t unpaused;
 #endif
@@ -258,9 +258,9 @@ int pause_cpus(struct cpumask *cpus)
 		cpumask_set_cpu(cpu, cpu_pause_mask);
 	}
 
-	raw_spin_lock_irqsave(&drain_pending_lock, flags);
+	raw_spin_lock_irqsave(&drain_pending_lock, drain_flags);
 	cpumask_or(&drain_data.cpus_to_drain, &drain_data.cpus_to_drain, cpus);
-	raw_spin_unlock_irqrestore(&drain_pending_lock, flags);
+	raw_spin_unlock_irqrestore(&drain_pending_lock, drain_flags);
 
 	if (!IS_ERR(pause_drain_thread))
 		wake_up_process(pause_drain_thread);

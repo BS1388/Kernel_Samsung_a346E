@@ -563,7 +563,8 @@ static int bat_nb_call_func(
 
 	if (val == PSY_EVENT_PROP_CHANGED &&
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
-		strcmp(psy->desc->name, "mtk-fg-battery") == 0)
+		(strcmp(psy->desc->name, "battery") == 0 ||
+		 strcmp(psy->desc->name, "mtk-fg-battery") == 0))
 #else
 		strcmp(psy->desc->name, "battery") == 0)
 #endif

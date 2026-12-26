@@ -1501,7 +1501,8 @@ void __gpufreq_dump_infra_status(char *log_buf, int *log_len, int log_size)
 int __gpufreq_get_batt_oc_idx(int batt_oc_level)
 {
 #if (GPUFREQ_BATT_OC_ENABLE && IS_ENABLED(CONFIG_MTK_BATTERY_OC_POWER_THROTTLING))
-	if (batt_oc_level == BATTERY_OC_LEVEL_1)
+	if (batt_oc_level == BATTERY_OC_LEVEL_1 ||
+	    batt_oc_level == BATTERY_OC_LEVEL_2)
 		return __gpufreq_get_idx_by_fgpu(GPUFREQ_BATT_OC_FREQ);
 	else
 		return GPUPPM_RESET_IDX;

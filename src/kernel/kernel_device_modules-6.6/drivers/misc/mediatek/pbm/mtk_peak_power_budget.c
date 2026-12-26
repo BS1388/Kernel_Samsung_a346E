@@ -810,23 +810,27 @@ static int __used get_sys_power_budget(int ocv, int rdc, int rac, int ocp, int u
 
 static void bat_handler(struct work_struct *work)
 {
-	struct power_supply *psy = pb.psy, *psy_mtk;
+	struct power_supply *psy = pb.psy;
 	union power_supply_propval val;
 	static int last_soc = MAX_VALUE, last_temp = MAX_VALUE, last_uisoc = MAX_VALUE, last_combo0_uisoc = MAX_VALUE;
 	static unsigned int last_aging_stage;
 	unsigned int temp_stage, uisoc_stage, aging_stage = 0;
 	int ret = 0, soc, temp, volt, qmax, cycle, bat_rdc, uisoc, i, cb_idx;
 	bool loop;
+	static struct power_supply *psy_mtk;
 
 	if (!pb.psy)
 		return;
 
-	psy_mtk = power_supply_get_by_name("mtk-gauge");
-	if (!psy_mtk || IS_ERR(psy_mtk)) {
-		psy_mtk = devm_power_supply_get_by_phandle(pb.dev, "gauge");
-		if (!psy_mtk || IS_ERR(psy_mtk)) {
-			pr_info("psy_mtk can't get from mtk-gauge and phandle %p\n", psy_mtk);
-			return;
+	if (IS_ERR_OR_NULL(psy_mtk)) {
+		psy_mtk = power_supply_get_by_name("mtk-gauge");
+		if (IS_ERR_OR_NULL(psy_mtk)) {
+			psy_mtk = devm_power_supply_get_by_phandle(pb.dev, "gauge");
+			if (IS_ERR_OR_NULL(psy_mtk)) {
+				pr_info("psy_mtk can't get from mtk-gauge and phandle %p\n", psy_mtk);
+				psy_mtk = NULL;
+				return;
+			}
 		}
 	}
 
@@ -845,7 +849,8 @@ static void bat_handler(struct work_struct *work)
 		qmax = val.intval;
 
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
-	if (strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
 #else
 	if (strcmp(psy->desc->name, "battery") != 0)
 #endif
@@ -981,6 +986,17 @@ static void bat_handler(struct work_struct *work)
 int ppb_psy_event(struct notifier_block *nb, unsigned long event, void *v)
 {
 	struct power_supply *psy = v;
+
+	if (!psy || !psy->desc || !psy->desc->name)
+		return NOTIFY_DONE;
+
+#if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+#else
+	if (strcmp(psy->desc->name, "battery") != 0)
+#endif
+		return NOTIFY_DONE;
 
 	if (!ppb_ctrl.ppb_stop) {
 		pb.psy = psy;

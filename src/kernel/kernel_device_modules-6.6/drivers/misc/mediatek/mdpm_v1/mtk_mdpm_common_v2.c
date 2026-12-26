@@ -105,10 +105,6 @@ int get_md1_power(enum mdpm_power_type power_type, bool need_update)
 		pr_info_ratelimited("can't get dbm share memory\n");
 		return MAX_MD1_POWER;
 	}
-#ifdef DBM_RESERVE_OFFSET
-	share_mem += DBM_RESERVE_OFFSET;
-#endif
-
 #endif /* MD_POWER_UT */
 
 #ifdef GET_MD_SCEANRIO_BY_SHARE_MEMORY

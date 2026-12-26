@@ -1361,11 +1361,12 @@ static int eem_sn_sram_proc_show(struct seq_file *m, void *v)
 
 	if ((void __iomem *)(sn_mem_base_virt) != NULL) {
 		for (addr_ptr = (void __iomem *)(sn_mem_base_virt);
-			addr_ptr <= ((void __iomem *)(sn_mem_base_virt) +
+			addr_ptr < ((void __iomem *)(sn_mem_base_virt) +
 			OFFS_SN_VOLT_E_4B - OFFS_SN_VOLT_S_4B);
 			(addr_ptr += 4))
 			seq_printf(m, "0x%08X\n",
 				(unsigned int)eem_read(addr_ptr));
+		iounmap((void __iomem *)sn_mem_base_virt);
 	}
 	FUNC_EXIT(FUNC_LV_HELP);
 	return 0;
@@ -2019,6 +2020,10 @@ struct eemsn_det *det;
 		mcupm_reserve_mem_get_virt(MCUPM_EEMSN_MEM_ID);
 	eem_log_size = sizeof(struct eemsn_log);
 	eemsn_log = (struct eemsn_log *)eem_log_virt_addr;
+	if (!eemsn_log) {
+		eem_error("%s: eemsn_log is NULL\n", __func__);
+		return -ENOMEM;
+	}
 
 	memset(eemsn_log, 0, sizeof(struct eemsn_log));
 	memset(&eem_data, 0, sizeof(struct eem_ipi_data));

@@ -333,6 +333,7 @@ static int dlpt_get_uisoc(void)
 
 	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY,
 					&prop);
+	power_supply_put(psy);
 	if (ret || prop.intval < 0)
 		return -EINVAL;
 	else
@@ -350,6 +351,9 @@ static int get_dlpt_imix_charging(void)
 	int vsys_min_1_val = DLPT_VOLT_MIN;
 	int imix = 0;
 	int ret = 0;
+
+	if (dlpt.imix_r <= 0)
+		return dlpt.imix;
 
 	ret = iio_read_channel_processed(dlpt.chan_zcv, &zcv_val);
 	if (ret < 0) {
@@ -371,6 +375,9 @@ static int get_dlpt_imix(void)
 	int vbat = 0, ibat = 0, imix = 0;
 	int lbatInt1 = DLPT_VOLT_MIN * IMP_VOLT_TENFOLD;
 	int i = 0, ret = 0;
+
+	if (dlpt.imix_r <= 0)
+		return dlpt.imix;
 
 	for (i = 0; i < 5; i++) {
 		ret = iio_read_channel_attribute(dlpt.chan_ptim, &vbat, &ibat,
@@ -403,6 +410,16 @@ static int get_dlpt_imix(void)
 	return imix;
 }
 
+static void exec_dlpt_callback(int imix)
+{
+	int i;
+
+	for (i = 0; i < DLPTCB_MAX_NUM; i++) {
+		if (dlptcb_tb[i].dlptcb)
+			dlptcb_tb[i].dlptcb(imix);
+	}
+}
+
 static int dlpt_notify_handler(void *unused)
 {
 	unsigned long dlpt_notify_interval;
@@ -427,8 +444,8 @@ static int dlpt_notify_handler(void *unused)
 
 		cur_ui_soc = dlpt_get_uisoc();
 
-		if (dlpt.imix_r == 0)
-			pr_info("[DLPT] imix_r==0, skip\n");
+		if (dlpt.imix_r <= 0)
+			pr_info("[DLPT] imix_r<=0, skip\n");
 		else if (!get_mtk_gauge_psy())
 			pr_info("[DLPT] gauge disabled, skip\n");
 		else {
@@ -440,6 +457,7 @@ static int dlpt_notify_handler(void *unused)
 			if (dlpt.imix > IMAX_MAX_VALUE)
 				dlpt.imix = IMAX_MAX_VALUE;
 			dlpt_update_imix(dlpt.imix);
+			exec_dlpt_callback(dlpt.imix);
 
 			pr_info("[DLPT_final] %d,%d,%d,%d\n"
 				, dlpt.imix, pre_ui_soc
@@ -633,8 +651,8 @@ static int __maybe_unused dlpt_resume(struct device *d)
 {
 	mutex_lock(&dlpt.notify_lock);
 	dlpt.suspend_flag = false;
-	mutex_unlock(&dlpt.notify_lock);
 	update_dlpt_imix_r();
+	mutex_unlock(&dlpt.notify_lock);
 	wake_up_interruptible(&dlpt.notify_waiter);
 	return 0;
 }

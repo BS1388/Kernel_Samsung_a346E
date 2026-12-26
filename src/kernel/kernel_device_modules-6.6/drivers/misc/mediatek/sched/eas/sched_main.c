@@ -172,7 +172,7 @@ static void sched_queue_task_hook(void *data, struct rq *rq, struct task_struct 
 
 			uclamp_diff = (uclamp_diff
 				|| (READ_ONCE(sugov_data_ptr->uclamp[UCLAMP_MAX])
-				!= READ_ONCE(rq->uclamp[UCLAMP_MIN].value)));
+				!= READ_ONCE(rq->uclamp[UCLAMP_MAX].value)));
 
 			if (uclamp_diff) {
 				int this_cpu = smp_processor_id();

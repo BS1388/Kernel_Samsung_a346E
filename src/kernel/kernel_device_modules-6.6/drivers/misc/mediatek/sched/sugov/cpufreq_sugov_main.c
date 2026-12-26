@@ -281,12 +281,16 @@ inline int curr_clamp(struct rq *rq, unsigned long *util)
 	}
 	u_min = curr_task->uclamp_req[UCLAMP_MIN].value;
 	u_max = curr_task->uclamp_req[UCLAMP_MAX].value;
-	rcu_read_unlock();
+	{
+		pid_t pid = curr_task->pid;
 
-	*util = clamp_val(*util, u_min, u_max);
-	if (trace_sugov_ext_curr_uclamp_enabled())
-		trace_sugov_ext_curr_uclamp(cpu, curr_task->pid,
-		util_ori, *util, u_min, u_max);
+		rcu_read_unlock();
+
+		*util = clamp_val(*util, u_min, u_max);
+		if (trace_sugov_ext_curr_uclamp_enabled())
+			trace_sugov_ext_curr_uclamp(cpu, pid,
+			util_ori, *util, u_min, u_max);
+	}
 	return 0;
 }
 

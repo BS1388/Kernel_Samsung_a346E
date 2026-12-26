@@ -556,9 +556,10 @@ static ssize_t low_battery_throttle_cnt_show(
 	}
 
 	for (i = 0; i < ARRAY_SIZE(user); i++) {
-		len += snprintf(buf + len, PAGE_SIZE, "user%d: ",i);
-		for ( j = 0; j < LOW_BATTERY_LEVEL_NUM; j++)
-			len += snprintf(buf + len, PAGE_SIZE, "%d ", lbat_data->thl_cnt[i][j]);
+		len += scnprintf(buf + len, PAGE_SIZE - len, "user%d: ", user[i]);
+		for (j = 0; j < LOW_BATTERY_LEVEL_NUM; j++)
+			len += scnprintf(buf + len, PAGE_SIZE - len, "%d ",
+					 lbat_data->thl_cnt[user[i]][j]);
 	}
 
 	return len;
@@ -697,7 +698,8 @@ static ssize_t low_battery_modify_threshold_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	if (thd_0 <= 0 || thd_1 <= 0 || thd_2 <= 0 || thd_3 <= 0 || intr_no < 1 || intr_no > INTR_MAX_NUM) {
+	if (thd_0 <= 0 || thd_1 <= 0 || thd_2 <= 0 || thd_3 <= 0 ||
+	    intr_no < 1 || intr_no > INTR_MAX_NUM || intr_no > lbat_data->lbat_intr_num) {
 		dev_info(dev, "invalid input\n");
 		return -EINVAL;
 	}
@@ -712,9 +714,10 @@ static ssize_t low_battery_modify_threshold_store(struct device *dev,
 	thd_info = &lbat_data->lbat_thd[intr_no-1][0];
 	volt_t_size = rearrange_volt(thd_info->lbat_intr_info, &volt_l[0], &volt_h[0], LBAT_PMIC_MAX_LEVEL);
 
-	if (volt_t_size <= 0) {
-		dev_notice(dev, "[%s] Failed to rearrange_volt\n", __func__);
-		return -ENODATA;
+	if (volt_t_size <= 0 || volt_t_size > thd_info->thd_volts_size) {
+		dev_notice(dev, "[%s] Failed to rearrange_volt (%d > %d)\n",
+			   __func__, volt_t_size, thd_info->thd_volts_size);
+		return -EINVAL;
 	}
 
 	thd_info->thd_volts_size = volt_t_size;
@@ -745,10 +748,20 @@ static DEVICE_ATTR_RW(low_battery_modify_threshold);
 
 static int lbat_psy_event(struct notifier_block *nb, unsigned long event, void *v)
 {
-	if (!lbat_data)
+	struct power_supply *psy = v;
+
+	if (!lbat_data || !psy || !psy->desc || !psy->desc->name)
 		return NOTIFY_DONE;
 
-	lbat_data->psy = v;
+#if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+#else
+	if (strcmp(psy->desc->name, "battery") != 0)
+#endif
+		return NOTIFY_DONE;
+
+	lbat_data->psy = psy;
 	schedule_work(&lbat_data->psy_work);
 	return NOTIFY_DONE;
 }
@@ -815,14 +828,16 @@ static void __used pt_set_shutdown_condition(void)
 	union power_supply_propval prop;
 	int ret;
 
-	bat_psy = power_supply_get_by_name("mtk-gauge");
-	if (!bat_psy || IS_ERR(bat_psy)) {
-		bat_psy = devm_power_supply_get_by_phandle(lbat_data->dev, "gauge");
-		if (!bat_psy || IS_ERR(bat_psy)) {
-			pr_info("%s psy is not rdy\n", __func__);
-			return;
+	if (IS_ERR_OR_NULL(bat_psy)) {
+		bat_psy = power_supply_get_by_name("mtk-gauge");
+		if (IS_ERR_OR_NULL(bat_psy)) {
+			bat_psy = devm_power_supply_get_by_phandle(lbat_data->dev, "gauge");
+			if (IS_ERR_OR_NULL(bat_psy)) {
+				pr_info("%s psy is not rdy\n", __func__);
+				bat_psy = NULL;
+				return;
+			}
 		}
-
 	}
 
 	ret = power_supply_get_property(bat_psy, POWER_SUPPLY_PROP_PRESENT,
@@ -866,13 +881,12 @@ int pt_psy_event(struct notifier_block *nb, unsigned long event, void *v)
 	struct power_supply *psy = v;
 	union power_supply_propval val;
 
-	if (!lbat_data) {
-		pr_info("[%s] lbat_data not init\n", __func__);
+	if (!lbat_data || !psy || !psy->desc || !psy->desc->name)
 		return NOTIFY_DONE;
-	}
 
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
-	if (strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
 #else
 	if (strcmp(psy->desc->name, "battery") != 0)
 #endif
@@ -948,7 +962,8 @@ static void psy_handler(struct work_struct *work)
 	psy = lbat_data->psy;
 
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
-	if (strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
 #else
 	if (strcmp(psy->desc->name, "battery") != 0)
 #endif
@@ -1013,10 +1028,11 @@ static void psy_handler(struct work_struct *work)
 				decide_and_throttle(LBAT_INTR_1, lbat_data->lbat_lv[INTR_1], 0);
 			}
 
-			if (aging_stage == 0)
+			if (aging_stage == 0 || !lbat_data->aging_volts)
 				ag_offset = 0;
 			else
-				ag_offset = lbat_data->aging_volts[aging_stage-1];
+				ag_offset = lbat_data->aging_volts[
+					temp_stage * lbat_data->aging_max_stage + aging_stage - 1];
 
 			thd_info = &lbat_data->lbat_thd[INTR_1][temp_stage];
 			for (i = 0; i < thd_info->thd_volts_size; i++) {
@@ -1031,10 +1047,11 @@ static void psy_handler(struct work_struct *work)
 #ifdef LBAT2_ENABLE
 			if (lbat_data->lbat_intr_num == 2) {
 				thd_info = &lbat_data->lbat_thd[INTR_2][temp_stage];
-				if (aging_stage == 0)
+				if (aging_stage == 0 || !lbat_data->aging_volts)
 					ag_offset = 0;
 				else
-					ag_offset = lbat_data->aging_volts[aging_stage-1];
+					ag_offset = lbat_data->aging_volts[
+						temp_stage * lbat_data->aging_max_stage + aging_stage - 1];
 
 				for (i = 0; i < thd_info->thd_volts_size; i++) {
 					thd_info->ag_thd_volts[i] = thd_info->thd_volts[i] + ag_offset;
@@ -1106,8 +1123,8 @@ static int fill_thd_info(struct platform_device *pdev, struct lbat_thl_priv *pri
 
 		thd_info = &priv->lbat_thd[intr_no][i];
 		thd_info->thd_volts_size = max_thr_lv * 2;
-		thd_info->lbat_intr_info = devm_kmalloc_array(&pdev->dev, thd_info->thd_volts_size,
-			sizeof(struct lbat_thd_tbl), GFP_KERNEL);
+		thd_info->lbat_intr_info = devm_kcalloc(&pdev->dev, thd_info->thd_volts_size,
+			sizeof(struct lbat_intr_tbl), GFP_KERNEL);
 		if (!thd_info->lbat_intr_info)
 			return -ENOMEM;
 
@@ -1211,17 +1228,18 @@ static int low_battery_thd_setting(struct platform_device *pdev, struct lbat_thl
 			priv->aging_max_stage = 0;
 		}
 
-		priv->aging_volts = devm_kmalloc_array(&pdev->dev, priv->aging_max_stage * priv->temp_max_stage,
+		priv->aging_volts = devm_kcalloc(&pdev->dev,
+			priv->aging_max_stage * (priv->temp_max_stage + 1),
 			sizeof(u32), GFP_KERNEL);
 		if (!priv->aging_volts)
 			return -ENOMEM;
 
-		for (i = 0; i < priv->temp_max_stage; i++) {
+		for (i = 0; i <= priv->temp_max_stage; i++) {
 			ret = snprintf(str, THD_VOLTS_LENGTH, "bat%d-aging-volts-t%d", priv->bat_type, i);
 			if (ret < 0)
 				pr_info("%s:%d: snprintf error %d\n", __func__, __LINE__, ret);
 
-			ret = of_property_read_u32_array(np, str, &priv->aging_volts[priv->aging_max_stage*i], num);
+			ret = of_property_read_u32_array(np, str, &priv->aging_volts[priv->aging_max_stage * i], num);
 			if (ret) {
 				pr_notice("get %s error %d, set aging_max_stage=0\n", str, ret);
 				priv->aging_max_stage = 0;

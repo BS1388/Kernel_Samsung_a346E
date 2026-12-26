@@ -245,12 +245,20 @@ int bp_notify_handler(void *unused)
 
 int bp_psy_event(struct notifier_block *nb, unsigned long event, void *v)
 {
-	if (!bp_thl_data) {
-		pr_info("[%s] bp_thl_data not init\n", __func__);
-		return NOTIFY_DONE;
-	}
+	struct power_supply *psy = v;
 
-	bp_thl_data->psy = v;
+	if (!bp_thl_data || !psy || !psy->desc || !psy->desc->name)
+		return NOTIFY_DONE;
+
+#if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+#else
+	if (strcmp(psy->desc->name, "battery") != 0)
+#endif
+		return NOTIFY_DONE;
+
+	bp_thl_data->psy = psy;
 	schedule_work(&bp_thl_data->soc_work);
 	return NOTIFY_DONE;
 }
@@ -292,15 +300,18 @@ static void soc_handler(struct work_struct *work)
 	psy =  bp_thl_data->psy;
 
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
-	if (strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
 #else
 	if (strcmp(psy->desc->name, "battery") != 0)
 #endif
 		return;
+	val.intval = 0;
 	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY, &val);
 	if (ret)
 		return;
 	soc = val.intval;
+	val.intval = 0;
 	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &val);
 	if (ret)
 		return;
@@ -383,15 +394,9 @@ static int soc_default_setting(struct device *dev, struct bp_thl_priv *priv)
 	priv->max_level = 1;
 	priv->soc_max_stage = 1;
 	priv->temp_max_stage = 0;
-	if (!priv->throttle_table)
-		priv->throttle_table = devm_kcalloc(dev, 2, sizeof(*priv->throttle_table),
-							GFP_KERNEL);
-
-	if (!priv->throttle_table)
-		return -ENOMEM;
 
 	pr_info("use soc limit default setting\n");
-	if (!priv->soc_limit) {
+	if (!priv->soc_limit || !priv->soc_release || !priv->throttle_table) {
 		priv->soc_limit = devm_kcalloc(dev, 4, sizeof(*priv->soc_limit),
 			GFP_KERNEL);
 		if (!priv->soc_limit)

@@ -1611,7 +1611,7 @@ again:
 			break;
 
 		/* The Normal CPUs are resumed prior to not prefer CPUs */
-		if (!check_not_prefer && c->not_preferred)
+		if (check_not_prefer && c->not_preferred)
 			continue;
 
 		spin_unlock_irqrestore(&core_ctl_state_lock, flags);

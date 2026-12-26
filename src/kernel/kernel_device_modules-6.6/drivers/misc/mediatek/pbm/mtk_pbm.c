@@ -107,6 +107,7 @@ static unsigned int ma_to_mw(unsigned int bat_cur)
 
 	ret = power_supply_get_property(psy,
 		POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop);
+	power_supply_put(psy);
 	if (ret || prop.intval < 0) {
 		pr_info("%s: POWER_SUPPLY_PROP_VOLTAGE_NOW fail\n", __func__);
 		return 0;
@@ -173,35 +174,43 @@ static unsigned long hpf_get_power_md1(void)
 static u32 cpu_power_to_freq(struct cpu_pbm_policy *pbm_policy, u32 power)
 {
 	struct em_perf_state *table;
+	u32 freq;
 	int i;
 
 	if (!pbm_policy->em)
 		return 0;
 
+	rcu_read_lock();
 	table = em_perf_state_from_pd(pbm_policy->em);
 	for (i = pbm_policy->max_perf_state - 1; i > 0; i--) {
 		if (power >= table[i].power)
 			break;
 	}
+	freq = table[i].frequency;
+	rcu_read_unlock();
 
-	return table[i].frequency;
+	return freq;
 }
 
 static u32 cpu_freq_to_power(struct cpu_pbm_policy *pbm_policy, u32 freq)
 {
 	struct em_perf_state *table;
+	u32 power;
 	int i;
 
 	if (!pbm_policy->em)
 		return 0;
 
+	rcu_read_lock();
 	table = em_perf_state_from_pd(pbm_policy->em);
 	for (i = pbm_policy->max_perf_state - 1; i > 0; i--) {
 		if (freq >= table[i].frequency)
 			break;
 	}
+	power = table[i].power;
+	rcu_read_unlock();
 
-	return table[i].power;
+	return power;
 }
 
 static void mtk_cpu_dlpt_set_limit_by_pbm(unsigned int limit_power)
@@ -494,8 +503,12 @@ int pbm_psy_event(struct notifier_block *nb, unsigned long event, void *v)
 	union power_supply_propval val;
 	int ret;
 
+	if (!psy || !psy->desc || !psy->desc->name)
+		return NOTIFY_DONE;
+
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
-	if (strcmp(psy->desc->name, "mtk-fg-battery") != 0)
+	if (strcmp(psy->desc->name, "battery") != 0 &&
+	    strcmp(psy->desc->name, "mtk-fg-battery") != 0)
 #else
 	if (strcmp(psy->desc->name, "battery") != 0)
 #endif
@@ -942,13 +955,17 @@ static int mt_pbm_create_procfs(void)
 	return 0;
 }
 
+static struct notifier_block pbm_pm_nb = {
+	.notifier_call = _mt_pbm_pm_callback,
+};
+
 static int pbm_probe(struct platform_device *pdev)
 {
 	struct cpufreq_policy *policy;
 	struct cpu_pbm_policy *pbm_policy;
 	struct device_node *np;
 	unsigned int i;
-	int cpu, ret;
+	int cpu, ret = 0;
 
 	np = of_find_compatible_node(NULL, NULL, "mediatek,pbm");
 
@@ -956,37 +973,9 @@ static int pbm_probe(struct platform_device *pdev)
 		dev_notice(&pdev->dev, "get pbm node fail\n");
 		return -ENODATA;
 	}
+	of_node_put(np);
 
-	mt_pbm_create_procfs();
-
-	pm_notifier(_mt_pbm_pm_callback, 0);
-	pbm_nb.notifier_call = pbm_psy_event;
-	ret = power_supply_reg_notifier(&pbm_nb);
-	if (ret) {
-		pr_notice("pbm power_supply_reg_notifier fail\n");
-		return ret;
-	}
-
-	for_each_kernel_tracepoint(lookup_tracepoints, NULL);
-
-	FOR_EACH_INTEREST(i) {
-		if (pbm_tracepoints[i].tp == NULL) {
-			pr_info("pbm Error, %s not found\n", pbm_tracepoints[i].name);
-			tracepoint_cleanup();
-			return -1;
-		}
-	}
-	ret = tracepoint_probe_register(pbm_tracepoints[0].tp, pbm_tracepoints[0].func,  NULL);
-	pbm_tracepoints[0].registered = true;
-
-	if (!ret)
-		pbm_tracepoints[0].registered = true;
-	else
-		pr_info("cpu_frequency: Couldn't activate tracepoint\n");
-
-#if IS_ENABLED(CONFIG_MTK_DYNAMIC_LOADING_POWER_THROTTLING)
-	register_dlpt_notify(&kicker_pbm_by_dlpt, DLPT_PRIO_PBM);
-#endif
+	INIT_DELAYED_WORK(&poll_queue, pbm_thread_handle);
 
 	for_each_possible_cpu(cpu) {
 		policy = cpufreq_cpu_get(cpu);
@@ -995,14 +984,17 @@ static int pbm_probe(struct platform_device *pdev)
 
 		if (policy->cpu == cpu) {
 			pbm_policy = kzalloc(sizeof(*pbm_policy), GFP_KERNEL);
-			if (!pbm_policy)
+			if (!pbm_policy) {
+				cpufreq_cpu_put(policy);
 				return -ENOMEM;
+			}
 
 			i = cpufreq_table_count_valid_entries(policy);
 			if (!i) {
 				pr_info("%s: CPUFreq table not found or has no valid entries\n",
 					 __func__);
 				kfree(pbm_policy);
+				cpufreq_cpu_put(policy);
 				return -ENODEV;
 			}
 
@@ -1025,22 +1017,61 @@ static int pbm_probe(struct platform_device *pdev)
 				pr_notice("%s: Fail to add freq constraint (%d)\n",
 					__func__, ret);
 				kfree(pbm_policy);
+				cpufreq_cpu_put(policy);
 				return ret;
 			}
 			list_add_tail(&pbm_policy->cpu_pbm_list, &pbm_policy_list);
+		} else {
+			cpufreq_cpu_put(policy);
 		}
 	}
 
-	INIT_DELAYED_WORK(&poll_queue, pbm_thread_handle);
+	mt_pbm_create_procfs();
+
+	register_pm_notifier(&pbm_pm_nb);
+	pbm_nb.notifier_call = pbm_psy_event;
+	ret = power_supply_reg_notifier(&pbm_nb);
+	if (ret) {
+		pr_notice("pbm power_supply_reg_notifier fail\n");
+		unregister_pm_notifier(&pbm_pm_nb);
+		return ret;
+	}
+
+	for_each_kernel_tracepoint(lookup_tracepoints, NULL);
+
+	FOR_EACH_INTEREST(i) {
+		if (pbm_tracepoints[i].tp == NULL) {
+			pr_info("pbm Error, %s not found\n", pbm_tracepoints[i].name);
+			tracepoint_cleanup();
+			power_supply_unreg_notifier(&pbm_nb);
+			unregister_pm_notifier(&pbm_pm_nb);
+			return -ENODEV;
+		}
+	}
+	ret = tracepoint_probe_register(pbm_tracepoints[0].tp, pbm_tracepoints[0].func, NULL);
+	if (!ret)
+		pbm_tracepoints[0].registered = true;
+	else
+		pr_info("cpu_frequency: Couldn't activate tracepoint\n");
+
+#if IS_ENABLED(CONFIG_MTK_DYNAMIC_LOADING_POWER_THROTTLING)
+	register_dlpt_notify(&kicker_pbm_by_dlpt, DLPT_PRIO_PBM);
+#endif
+
 	pbm_ctrl.pbm_drv_done = 1;
 
-	return ret;
+	return 0;
 }
 
 static int pbm_remove(struct platform_device *pdev)
 {
 	struct cpu_pbm_policy *pbm_policy, *pbm_policy_t;
 
+	pbm_ctrl.pbm_drv_done = 0;
+	tracepoint_cleanup();
+	power_supply_unreg_notifier(&pbm_nb);
+	unregister_pm_notifier(&pbm_pm_nb);
+	remove_proc_subtree("pbm", NULL);
 	cancel_delayed_work_sync(&poll_queue);
 	//unlimit CG
 	mtk_cpu_dlpt_unlimit_by_pbm();

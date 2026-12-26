@@ -104,6 +104,7 @@ static void ppm_pwrthro_bat_oc_protect(enum BATTERY_OC_LEVEL_TAG level, void *da
 
 	switch (level) {
 	case BATTERY_OC_LEVEL_1:
+	case BATTERY_OC_LEVEL_2:
 		limited_power = PWRTHRO_BAT_OC_MW;
 		break;
 	default:

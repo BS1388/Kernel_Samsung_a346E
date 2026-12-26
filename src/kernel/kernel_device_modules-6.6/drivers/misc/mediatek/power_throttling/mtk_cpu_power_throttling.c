@@ -313,6 +313,8 @@ static int mtk_cpu_power_throttling_probe(struct platform_device *pdev)
 				list_add_tail(&pt_policy->cpu_pt_list, &pt_policy_list);
 			}
 			k++;
+		} else {
+			cpufreq_cpu_put(policy);
 		}
 	}
 #if IS_ENABLED(CONFIG_MTK_LOW_BATTERY_POWER_THROTTLING)
