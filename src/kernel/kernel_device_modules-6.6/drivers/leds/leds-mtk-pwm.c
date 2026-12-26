@@ -169,7 +169,7 @@ err:
 static void __maybe_unused led_pwm_shutdown(struct platform_device *pdev)
 {
 	int i;
-	struct mt_leds_pwm *m_leds = dev_get_platdata(&pdev->dev);
+	struct mt_leds_pwm *m_leds = platform_get_drvdata(pdev);
 
 	pr_info("Turn off backlight\n");
 

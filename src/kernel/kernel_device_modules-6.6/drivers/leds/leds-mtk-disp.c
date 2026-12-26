@@ -106,7 +106,7 @@ err:
 static void __maybe_unused led_disp_shutdown(struct platform_device *pdev)
 {
 	int i;
-	struct mt_leds_disp *m_leds = dev_get_platdata(&pdev->dev);
+	struct mt_leds_disp *m_leds = platform_get_drvdata(pdev);
 
 	pr_info("Turn off backlight\n");
 

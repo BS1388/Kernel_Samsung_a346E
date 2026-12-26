@@ -83,7 +83,7 @@ static int hard_reset_key_unset(unsigned int code)
 
 	for (i = 0; i < ARRAY_SIZE(hard_reset_keys); i++)
 		if (code == hard_reset_keys[i])
-			atomic_and(~(0x1) << i, &hold_keys);
+			atomic_and(~(0x1U << i), &hold_keys);
 
 	return atomic_read(&hold_keys);
 }
@@ -95,16 +95,16 @@ static int hard_reset_key_all_pressed(void)
 
 static bool is_all_key_pressed(void)
 {
-	unsigned short pressed;
+	int pressed;
 
 	pressed = mtk_pmic_pwrkey_status();
-	if (!pressed) {
+	if (pressed <= 0) {
 		pr_info("%s: PowerButton was released(%d)\n", __func__, pressed);
 		return false;
 	}
-	
+
 	pressed = mtk_pmic_homekey_status();
-	if (!pressed) {
+	if (pressed <= 0) {
 		pr_info("%s: Vol DN was released(%d)\n", __func__, pressed);
 		return false;
 	}

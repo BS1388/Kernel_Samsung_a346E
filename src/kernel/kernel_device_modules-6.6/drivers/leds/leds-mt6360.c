@@ -511,14 +511,14 @@ static int mt6360_fled_strobe_set(
 				   "%s: strobe with cfo_en=0\n", __func__);
 	}
 
-#ifdef CONFIG_MTK_FLASHLIGHT_DLPT
-	flashlight_kicker_pbm(state);
-#endif
 #ifdef CONFIG_MTK_FLASHLIGHT_PT
-	if (flashlight_pt_is_low()) {
+	if (state && flashlight_pt_is_low()) {
 		dev_info(led_cdev->dev, "pt is low\n");
 		return 0;
 	}
+#endif
+#ifdef CONFIG_MTK_FLASHLIGHT_DLPT
+	flashlight_kicker_pbm(state);
 #endif
 
 	ret = regmap_update_bits(mli->regmap, mtfled_cdev->cs_enable_reg,
@@ -637,14 +637,14 @@ static int mt6360_fled_brightness_set(struct led_classdev *led_cdev,
 		goto out_bright_set;
 	}
 
-#ifdef CONFIG_MTK_FLASHLIGHT_DLPT
-	flashlight_kicker_pbm(1);
-#endif
 #ifdef CONFIG_MTK_FLASHLIGHT_PT
 	if (flashlight_pt_is_low()) {
 		dev_info(led_cdev->dev, "pt is low\n");
 		return 0;
 	}
+#endif
+#ifdef CONFIG_MTK_FLASHLIGHT_DLPT
+	flashlight_kicker_pbm(1);
 #endif
 
 	shift = ffs(mtfled_cdev->torch_bright_mask) - 1;
@@ -1028,7 +1028,12 @@ static ssize_t mt6360_strobe_store(struct flashlight_arg arg)
 	struct led_classdev_flash *flcdev;
 	struct led_classdev *lcdev;
 
+	if (arg.channel < 0 || arg.channel >= ARRAY_SIZE(mt6360_flash_class))
+		return -EINVAL;
+
 	flcdev = mt6360_flash_class[arg.channel];
+	if (!flcdev)
+		return -ENODEV;
 	lcdev = &flcdev->led_cdev;
 	mt6360_fled_brightness_set(lcdev, 1);
 	msleep(arg.dur);

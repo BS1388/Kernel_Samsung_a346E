@@ -894,12 +894,20 @@ bool bt_pwrctrl_support(void)
 
 int bt_pwrctrl_level_change_cb(enum conn_pwr_event_type type, void *data)
 {
-	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
-	int8_t set_val = cif_dev->dy_pwr.dy_max_dbm;
+	struct btmtk_btif_dev *cif_dev;
+	int8_t set_val;
+
+	if (!g_sbdev || !g_sbdev->cif_dev)
+		return -ENODEV;
+
+	cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
+	set_val = cif_dev->dy_pwr.dy_max_dbm;
 
 	BTMTK_INFO("%s", __func__);
 	switch(type) {
 	case CONN_PWR_EVENT_LEVEL:
+		if (!data)
+			return -EINVAL;
 		cif_dev->dy_pwr.lp_cur_lv = *((int *) data);
 		BTMTK_INFO("%s: lp_cur_bat_lv = %d", __func__, cif_dev->dy_pwr.lp_cur_lv);
 		btmtk_inttrx_DynamicAdjustTxPower(HCI_CMD_DY_ADJ_PWR_SET, set_val, NULL, FALSE);
@@ -917,11 +925,12 @@ int bt_pwrctrl_level_change_cb(enum conn_pwr_event_type type, void *data)
 
 void bt_pwrctrl_pre_on(void)
 {
-	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
+	struct btmtk_btif_dev *cif_dev;
 
-	if (!bt_pwrctrl_support())
+	if (!bt_pwrctrl_support() || !g_sbdev || !g_sbdev->cif_dev)
 		return;
 
+	cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
 	memset(&cif_dev->dy_pwr, 0x00, sizeof(cif_dev->dy_pwr));
 	cif_dev->dy_pwr.lp_cur_lv = CONN_PWR_THR_LV_0;
 	conn_pwr_drv_pre_on(CONN_PWR_DRV_BT, &cif_dev->dy_pwr.lp_cur_lv);
@@ -1764,6 +1773,7 @@ static int btmtk_cif_remove(struct platform_device *pdev)
 {
 	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
 
+	conn_pwr_register_event_cb(CONN_PWR_DRV_BT, NULL);
 	conninfra_sub_drv_ops_unregister(CONNDRV_TYPE_BT);
 
 	bt_dev_dbg_deinit();
@@ -1787,7 +1797,7 @@ static int btmtk_cif_remove(struct platform_device *pdev)
 #endif
 
 #if SUPPORT_COREDUMP
-	if (!cif_dev->coredump_handle)
+	if (cif_dev->coredump_handle)
 		connsys_coredump_deinit(cif_dev->coredump_handle);
 #endif
 

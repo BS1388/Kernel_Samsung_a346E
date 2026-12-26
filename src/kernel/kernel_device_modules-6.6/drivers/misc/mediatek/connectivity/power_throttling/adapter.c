@@ -378,6 +378,9 @@ int conn_pwr_get_temp(int *temp, int cached)
 {
 	int ret = 0;
 
+	if (!temp)
+		return -1;
+
 	if ((g_connsys_temp == CONN_PWR_INVALID_TEMP || cached == 0) && g_plat_info.get_temp) {
 		ret = (*g_plat_info.get_temp)(temp);
 		if (ret == 0)
@@ -386,9 +389,12 @@ int conn_pwr_get_temp(int *temp, int cached)
 		*temp = g_connsys_temp;
 	} else {
 		ret = -1;
-		pr_info("%s, get_temp is NULL/n", __func__);
+		pr_info("%s, get_temp is NULL\n", __func__);
 	}
-	pr_info("%s, ret = %d, temp = %d, cached = %d\n", __func__, ret, *temp, cached);
+	if (ret == 0)
+		pr_info("%s, ret = %d, temp = %d, cached = %d\n", __func__, ret, *temp, cached);
+	else
+		pr_info("%s, ret = %d, cached = %d\n", __func__, ret, cached);
 
 	return ret;
 }
@@ -466,10 +472,16 @@ int conn_pwr_drv_pre_on(enum conn_pwr_drv_type type, enum conn_pwr_low_battery_l
 {
 	int ret;
 
+	if (!level)
+		return -1;
+
 	ret = conn_pwr_set_drv_status(type, CONN_PWR_DRV_STATUS_ON);
 	if (ret == 0)
 		ret = conn_pwr_get_drv_level(type, level);
-	pr_info("%s, ret = %d, type = %d, level = %d\n", __func__, ret, type, *level);
+	if (ret == 0)
+		pr_info("%s, ret = %d, type = %d, level = %d\n", __func__, ret, type, *level);
+	else
+		pr_info("%s, ret = %d, type = %d\n", __func__, ret, type);
 
 	return ret;
 }

@@ -119,6 +119,10 @@ static ssize_t logic_max_brightness_store(struct device *dev,
 	ret = kstrtoul(buf, 10, &state);
 	if (ret)
 		goto unlock;
+	if (!state) {
+		ret = -EINVAL;
+		goto unlock;
+	}
 	led_conf->logic_max_brightness = state;
 	led_conf->cdev.max_brightness = state;
 	ret = size;
@@ -356,6 +360,8 @@ static void led_debug_log(struct mt_led_data *s_led,
 
 static int brightness_maptolevel(struct led_conf_info *led_conf, int brightness)
 {
+	if (!led_conf->cdev.max_brightness)
+		return 0;
 	return (((led_conf->max_hw_brightness) * brightness
 				+ ((led_conf->cdev.max_brightness) / 2))
 				/ (led_conf->cdev.max_brightness));
@@ -479,6 +485,7 @@ int set_max_brightness(struct mt_led_data *led_dat, int percent, bool enable)
 		return -1;
 	}
 
+	mutex_lock(&led_dat->led_access);
 	max_l = led_dat->conf.max_hw_brightness;
 	limit_l = (percent * max_l) / 100;
 	pr_info("before: name: %s, percent : %d, limit_l : %d, enable: %d",
@@ -496,6 +503,7 @@ int set_max_brightness(struct mt_led_data *led_dat, int percent, bool enable)
 
 	pr_info("after: name: %s, cur_l : %d, max_brightness : %d",
 		led_dat->conf.cdev.name, cur_l, led_dat->conf.limit_hw_brightness);
+	mutex_unlock(&led_dat->led_access);
 
 	return 0;
 }
@@ -510,6 +518,9 @@ int setMaxBrightness(int connector_id, int percent, bool enable)
 		pr_info("connector_id %d set invalid percent %d", connector_id, percent);
 		return -EINVAL;
 	}
+
+	if (IS_ERR_OR_NULL(leds_info))
+		return -ENODEV;
 
 	if (-1 == connector_id)
 		bSetall = true;

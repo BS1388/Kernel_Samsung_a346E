@@ -46,8 +46,10 @@ static void init_pm_cpumask(void)
 	int i;
 
 	cpumask_clear(&fast_cpu_mask);
-	for (i = start_cpu; i <= end_cpu; i++)
-		cpumask_set_cpu(i, &fast_cpu_mask);
+	for (i = start_cpu; i <= end_cpu; i++) {
+		if (i >= 0 && i < nr_cpu_ids)
+			cpumask_set_cpu(i, &fast_cpu_mask);
+	}
 }
 
 static int sec_wakeup_cpu_allocator_suspend_noirq(struct device *dev)
@@ -65,6 +67,8 @@ static int __start_boosting(void)
 #endif
 
 	pr_info("%s\n", __func__);
+	if (cpumask_empty(&fast_cpu_mask))
+		return 0;
 	cpumask_copy(&backup_cpu_mask, current->cpus_ptr);
 	set_cpus_allowed_ptr(current, &fast_cpu_mask);
 	pms_task = current;
@@ -98,7 +102,7 @@ static void __restore_boosting(void)
 #endif
 	pr_info("%s\n", __func__);
 
-	if (!cpumask_empty(&backup_cpu_mask)) {
+	if (pms_task && !cpumask_empty(&backup_cpu_mask)) {
 		set_cpus_allowed_ptr(pms_task, &backup_cpu_mask);
 		cpumask_clear(&backup_cpu_mask);
 #if defined(PMS_TASK_RT)
@@ -106,10 +110,16 @@ static void __restore_boosting(void)
 			pr_info("restored to (%d, %d) from prev prio (%d, %d)\n",
 				saved_prio, prev_policy, current->prio, current->policy);
 
-			param.sched_priority = saved_prio - DEFAULT_PRIO;
-			ret = sched_setscheduler(pms_task, prev_policy, &param);
+			if (prev_policy == SCHED_NORMAL ||
+			    prev_policy == SCHED_BATCH ||
+			    prev_policy == SCHED_IDLE)
+				param.sched_priority = 0;
+			else
+				param.sched_priority = clamp(MAX_RT_PRIO - 1 - saved_prio,
+							     1, MAX_RT_PRIO - 1);
+			ret = sched_setscheduler_nocheck(pms_task, prev_policy, &param);
 			if (ret != 0) {
-				pr_crit("Failed to retore to saved_prio with error: %d\n", ret);
+				pr_crit("Failed to restore to saved_prio with error: %d\n", ret);
 #if defined(DEBUG_ENABLE)
 				BUG();
 #endif
@@ -117,6 +127,7 @@ static void __restore_boosting(void)
 			saved_prio = INVALID_SAVED_PRIO;
 		}
 #endif
+		pms_task = NULL;
 	}
 }
 
@@ -267,6 +278,15 @@ static int sec_wakeup_cpu_allocator_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static int sec_wakeup_cpu_allocator_remove(struct platform_device *pdev)
+{
+	unregister_pm_notifier(&sec_wcpu_alloc_pm_notifier_block);
+#if defined(DEBUG_ENABLE)
+	sysfs_remove_group(&pdev->dev.kobj, &sec_wakeup_attr_group);
+#endif
+	return 0;
+}
+
 static const struct of_device_id of_sec_wakeup_cpu_allocator_match[] = {
 	{ .compatible = "samsung,sec_wakeup_cpu_allocator", },
 	{ },
@@ -275,6 +295,7 @@ MODULE_DEVICE_TABLE(of, of_sec_wakeup_cpu_allocator_match);
 
 static struct platform_driver sec_wakeup_cpu_allocator_driver = {
 	.probe = sec_wakeup_cpu_allocator_probe,
+	.remove = sec_wakeup_cpu_allocator_remove,
 	.driver = {
 		.name = "sec_wakeup_cpu_allocator",
 		.of_match_table = of_match_ptr(of_sec_wakeup_cpu_allocator_match),

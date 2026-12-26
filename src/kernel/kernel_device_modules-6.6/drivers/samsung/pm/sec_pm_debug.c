@@ -42,11 +42,11 @@ static void sec_pm_suspend_marker(char *type)
 
 static void sec_pm_debug_print_tz(void)
 {
-	int i, temp, len = 0, ret = 0;
+	int i, temp = 0, len = 0, ret = 0;
 	struct thermal_zone_device *tz;
 	char buf[500] = {0, };
 
-	len += snprintf(buf + len, sizeof(buf) - len, "tz_print");
+	len += scnprintf(buf + len, sizeof(buf) - len, "tz_print");
 
 	for (i = 0; i < pm.tz_cnt; i++) {
 		tz = thermal_zone_get_zone_by_name(pm.tz_list[i]);
@@ -56,11 +56,12 @@ static void sec_pm_debug_print_tz(void)
 		}
 
 		ret = thermal_zone_get_temp(tz, &temp);
-		if(ret) {
+		if (ret) {
 			pr_err("%s: failed to get thermal zone temperature (%d)\n", __func__, ret);
+			continue;
 		}
-		len += snprintf(buf + len, sizeof(buf) - len,
-				"[%s:%d]", pm.tz_list[i], (int)temp / 100);
+		len += scnprintf(buf + len, sizeof(buf) - len,
+				"[%s:%d]", pm.tz_list[i], temp / 100);
 	}
 	pr_info("%s\n", buf);
 }
@@ -179,6 +180,11 @@ static int sec_pm_debug_parse_dt(struct device_node *np)
 	}
 
 	of_property_for_each_string(np, "thermal_zones", prop, tz) {
+		if (cnt >= ARRAY_SIZE(pm.tz_list)) {
+			pr_warn("%s: thermal_zones exceeds max (%zu)\n",
+				__func__, ARRAY_SIZE(pm.tz_list));
+			break;
+		}
 		pm.tz_list[cnt++] = (char *)tz;
 	}
 
@@ -198,6 +204,10 @@ static int sec_pm_debug_probe(struct platform_device *pdev)
 
 	/* Parse Device Tree */
 	ret = sec_pm_debug_parse_dt(pdev->dev.of_node);
+	if (ret) {
+		pr_err("%s: Fail to parse DT(%d)\n", __func__, ret);
+		goto probe_fail;
+	}
 
 	/* Initiate wakeup sorce workqueue */
 	INIT_DELAYED_WORK(&pm.ws_work, handle_ws_work);
@@ -212,18 +222,23 @@ static int sec_pm_debug_probe(struct platform_device *pdev)
 	if (!schedule_delayed_work(&pm.tz_work, msecs_to_jiffies(5000))) {
 		pr_info("%s: Fail to register workqueue\n", __func__);
 		ret = -EAGAIN;
-		goto probe_fail;
+		goto err_tz_work;
 	}
 
 	/* Register PM notifier */
 	ret = register_pm_notifier(&sec_pm_notifier_block);
 	if (ret) {
 		pr_info("%s: Fail to register PM notifier(%d)\n", __func__, ret);
-		goto probe_fail;
+		goto err_pm_notifier;
 	}
 
 	pr_info("%s: done\n", __func__);
+	return 0;
 
+err_pm_notifier:
+	cancel_delayed_work_sync(&pm.tz_work);
+err_tz_work:
+	cancel_delayed_work_sync(&pm.ws_work);
 probe_fail:
 	return ret;
 }

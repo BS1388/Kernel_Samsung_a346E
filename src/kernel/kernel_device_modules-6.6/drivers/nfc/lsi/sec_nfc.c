@@ -1413,7 +1413,7 @@ int sec_nfc_create_sysfs_node(void)
 #else
 	nfc_class = class_create(THIS_MODULE, "nfc_sec");
 #endif
-	if (IS_ERR(&nfc_class))
+	if (IS_ERR(nfc_class))
 		NFC_LOG_ERR("NFC: failed to create nfc class\n");
 	else {
 		ret = class_create_file(nfc_class, &class_attr_nfc_support);
@@ -1542,9 +1542,10 @@ static int __sec_nfc_probe(struct device *dev)
 #endif
 		ret = request_threaded_irq(pdata->clk_irq, NULL, sec_nfc_clk_irq_thread,
 				irq_flag, "sec-nfc_clk", info);
-		if (ret < 0)
+		if (ret < 0) {
 			NFC_LOG_ERR("failed to register CLK REQ IRQ handler\n");
-		else if (pdata->eint_mode)
+			pdata->clk_irq = 0;
+		} else if (pdata->eint_mode)
 			NFC_LOG_INFO("skip enable irq wake in eint mode\n");
 		else
 			enable_irq_wake(pdata->clk_irq);
@@ -1594,7 +1595,8 @@ err_gpio_coldreset:
 err_gpio_firm:
 	gpio_free(pdata->ven);
 err_gpio_ven:
-	free_irq(pdata->clk_irq, info);
+	if (pdata->clk_irq > 0)
+		free_irq(pdata->clk_irq, info);
 	misc_deregister(&info->miscdev);
 err_dev_reg:
 	mutex_destroy(&info->mutex);

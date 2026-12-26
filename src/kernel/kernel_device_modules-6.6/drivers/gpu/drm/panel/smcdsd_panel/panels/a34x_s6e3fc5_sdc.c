@@ -1590,8 +1590,6 @@ static ssize_t alpm_fac_store(struct device *dev,
 {
 	struct lcd_info *lcd = dev_get_drvdata(dev);
 	struct mipi_dsi_lcd_common *pdata = lcd->pdata;
-	struct fb_info registered_fb = {0, };
-	struct fb_info *fbinfo = &registered_fb;
 	struct abd_protect *abd = &pdata->abd;
 	union lpm_info lpm = {0, };
 	unsigned int value = 0;
@@ -1609,20 +1607,16 @@ static ssize_t alpm_fac_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	lock_fb_info(fbinfo);
-
 	lpm.ver = get_shift_width(value, 16, 8);
 	lpm.mode = get_shift_width(value, 0, 8);
 
 	if (!lpm.ver && lpm.mode >= ALPM_MODE_MAX) {
 		dev_info(&lcd->ld->dev, "%s: undefined lpm value: %x\n", __func__, value);
-		unlock_fb_info(fbinfo);
 		return -EINVAL;
 	}
 
 	if (lpm.ver && lpm.mode >= AOD_MODE_MAX) {
 		dev_info(&lcd->ld->dev, "%s: undefined lpm value: %x\n", __func__, value);
-		unlock_fb_info(fbinfo);
 		return -EINVAL;
 	}
 
@@ -1665,8 +1659,6 @@ static ssize_t alpm_fac_store(struct device *dev,
 		break;
 	}
 	smcdsd_abd_enable(abd, 1);
-
-	unlock_fb_info(fbinfo);
 
 	return size;
 }
@@ -1919,7 +1911,6 @@ static ssize_t dynamic_mipi_store(struct device *dev,
 
 	dev_info(&lcd->ld->dev, "%s: %04u->%04u\n", __func__, lcd->df_index_req, value);
 
-	smcdsd_commit_lock(lcd, true);
 	mutex_lock(&lcd->lock);
 
 	df_idx = value;
@@ -1927,11 +1918,10 @@ static ssize_t dynamic_mipi_store(struct device *dev,
 	if (clamp_val(df_idx, DYNAMIC_MIPI_INDEX_0, DYNAMIC_MIPI_INDEX_MAX - 1) != df_idx)
 		df_idx = DYNAMIC_MIPI_INDEX_0;
 
-	smcdsd_panel_dsi_clk_change(lcd->pdata, df_idx);
-
 	lcd->df_index_req = df_idx;
 	mutex_unlock(&lcd->lock);
-	smcdsd_commit_lock(lcd, false);
+
+	smcdsd_panel_dsi_clk_change(lcd->pdata, df_idx);
 
 	dev_info(&lcd->ld->dev, "%s: (%04d)\n", __func__, value);
 
@@ -2559,7 +2549,10 @@ static int smcdsd_panel_hbm_set_lcm_cmdq(struct platform_device *p, bool en)
 		}
 	}
 
-	BUG_ON(lcd->te_cnt >= 10);
+	if (WARN_ONCE(lcd->te_cnt >= 10, "%s: unexpected te_cnt(%d) refresh(%u)\n",
+		      __func__, lcd->te_cnt, lcd->vrefresh)) {
+		hbm_done = 1;
+	}
 
 	/* if panel's wait state is changed(0->1) = no more TE(VSYNC) */
 	lcd->hbm_wait = hbm_done;

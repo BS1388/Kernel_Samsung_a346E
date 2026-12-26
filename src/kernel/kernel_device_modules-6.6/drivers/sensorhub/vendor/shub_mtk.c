@@ -58,6 +58,13 @@ static void sensorhub_IPI_handler(int id, void *packet, unsigned int len)
 			uint32_t dma_info[2] = {0, }; /* address, size */
 
 			memcpy(dma_info, packet, len);
+			if (!shub_dram_virt || !shub_dram_size ||
+			    (u64)dma_info[0] + (u64)dma_info[1] > shub_dram_size) {
+				shub_errf("invalid dma_info: off=0x%x size=0x%x (dram_size=0x%llx)",
+					  dma_info[0], dma_info[1],
+					  (unsigned long long)shub_dram_size);
+				return;
+			}
 			handle_packet((void *)(shub_dram_virt + dma_info[0]), dma_info[1]);
 		} else {
 			handle_packet(packet, len);
@@ -118,9 +125,14 @@ static int shub_dump_notifier(struct notifier_block *nb, unsigned long val, void
 {
 	struct shub_dump *dump_data = (struct shub_dump *)data;
 
+	if (!dump_data)
+		return 0;
+
 	shub_infof("ram_dump : %p mini_dump : %p", dump_data->dump, dump_data->mini_dump);
-	shub_dump_write_file(dump_data->dump, dump_data->size);
-	shub_write_mini_dump(dump_data->mini_dump, strlen(dump_data->mini_dump));
+	if (dump_data->dump && dump_data->size > 0)
+		shub_dump_write_file(dump_data->dump, dump_data->size);
+	if (dump_data->mini_dump)
+		shub_write_mini_dump(dump_data->mini_dump, strlen(dump_data->mini_dump));
 
 	return 0;
 }

@@ -122,7 +122,11 @@ void tzdev_iw_events_unregister(unsigned int nwd_event_id)
 		mutex_lock(&events.handlers_lock);
 
 	handler = idr_find(&events.handlers, nwd_event_id);
-	BUG_ON(!handler);
+	if (WARN_ON_ONCE(!handler)) {
+		if (current != events.event_thread)
+			mutex_unlock(&events.handlers_lock);
+		return;
+	}
 
 	idr_remove(&events.handlers, nwd_event_id);
 	tz_event_del(events.in_bitmap, nwd_event_id);
@@ -165,7 +169,10 @@ static void tzdev_iw_events_process(unsigned int event_id)
 	mutex_lock(&events.handlers_lock);
 
 	handler = idr_find(&events.handlers, event_id);
-	BUG_ON(!handler);
+	if (WARN_ON_ONCE(!handler)) {
+		mutex_unlock(&events.handlers_lock);
+		return;
+	}
 
 	process_start = ktime_to_ms(ktime_get());
 	handler->callback(handler->arg);

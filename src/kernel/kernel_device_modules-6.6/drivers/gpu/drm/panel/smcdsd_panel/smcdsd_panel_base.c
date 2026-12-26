@@ -600,6 +600,8 @@ static int smcdsd_probe(struct platform_device *p)
 	dbg_info("node(%s)\n", of_node_full_name(p->dev.of_node));
 
 	plcd = (struct mipi_dsi_lcd_common *)of_device_get_match_data(&p->dev);
+	if (!plcd)
+		return -ENODEV;
 
 	plcd->pdev = p;
 	plcd->drv = mipi_lcd_driver;
@@ -610,7 +612,6 @@ static int smcdsd_probe(struct platform_device *p)
 
 	if (!plcd->drv) {
 		dbg_info("lcd_driver invalid\n");
-		kfree(plcd);
 		return -EINVAL;
 	}
 

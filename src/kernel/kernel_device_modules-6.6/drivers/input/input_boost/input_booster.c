@@ -105,7 +105,8 @@ void trigger_input_booster(struct work_struct *work)
 
 		// When create ib instance, insert resource info in qos list with value 0.
 		for (res_type = 0; res_type < allowed_res_count; res_type++) {
-			if (allowed_resources[res_type] > max_resource_count) {
+			if (allowed_resources[res_type] < 0 ||
+			    allowed_resources[res_type] >= max_resource_count) {
 				pr_err(ITAG" allow res num(%d) exceeds over max res count",
 					allowed_resources[res_type]);
 				continue;
@@ -544,6 +545,12 @@ void remove_ib_instance(struct t_ib_info* target_ib)
 		list_del_rcu(&(target_ib->list));
 		spin_unlock(&write_ib_lock);
 		synchronize_rcu();
+		cancel_work(&target_ib->ib_state_work[IB_HEAD]);
+		cancel_work(&target_ib->ib_state_work[IB_TAIL]);
+		cancel_delayed_work(&target_ib->ib_timeout_work[IB_HEAD]);
+		cancel_delayed_work(&target_ib->ib_timeout_work[IB_TAIL]);
+		mutex_lock(&target_ib->lock);
+		mutex_unlock(&target_ib->lock);
 		pr_info(ITAG" Del Ib Instance's Id : %d", target_ib->uniq_id);
 		mutex_lock(&mem_lock);
 		if (target_ib != NULL) {
@@ -741,18 +748,23 @@ void input_booster_init(void)
 	}
 
 // Get Needed Information from dtsi
-	result = sscanf((of_get_property(np, "max_resource_count",
-			NULL)), "%d", &max_resource_count);
-	if (!result) {
-		pr_err(ITAG"max_resource_count value parsing fail");
-		goto out;
-	}
+	{
+		const char *prop;
 
-	result = sscanf((of_get_property(np, "max_cluster_count",
-			NULL)), "%d", &max_cluster_count);
-	if (!result) {
-		pr_err(ITAG"max_cluster_count value parsing fail");
-		goto out;
+		prop = of_get_property(np, "max_resource_count", NULL);
+		result = prop ? sscanf(prop, "%d", &max_resource_count) : 0;
+		if (result != 1 || max_resource_count <= 0 ||
+		    max_resource_count > MAX_RES_COUNT) {
+			pr_err(ITAG"max_resource_count value parsing fail");
+			goto out;
+		}
+
+		prop = of_get_property(np, "max_cluster_count", NULL);
+		result = prop ? sscanf(prop, "%d", &max_cluster_count) : 0;
+		if (result != 1 || max_cluster_count <= 0) {
+			pr_err(ITAG"max_cluster_count value parsing fail");
+			goto out;
+		}
 	}
 
 	pr_info(ITAG" resource size : %d, cluster count : %d",
@@ -834,6 +846,11 @@ void input_booster_init(void)
 		struct device_node* resource_node = of_find_compatible_node(cnp, NULL, "resource");
 
 		ib_dt->res = kzalloc(ib_res_size * max_resource_count, GFP_KERNEL);
+		if (!ib_dt->res) {
+			of_node_put(resource_node);
+			of_node_put(cnp);
+			goto out;
+		}
 		for (i = 0; i < max_resource_count; ++i){
 			ib_dt->res[i].res_id = -1;
 			ib_dt->res[i].label = 0;
@@ -844,6 +861,10 @@ void input_booster_init(void)
 		int resource_node_index = 0;
 		int res_type = 0;
 		for_each_child_of_node(resource_node, child_resource_node) {
+			if (resource_node_index >= allowed_res_count) {
+				of_node_put(child_resource_node);
+				break;
+			}
 			// allowed_resources[resource_node_index] is same as Resource's ID.
 			ib_dt->res[allowed_resources[resource_node_index]].res_id = allowed_resources[resource_node_index];
 			ib_dt->res[allowed_resources[resource_node_index]].label = of_get_property(child_resource_node, "resource,label", NULL);
@@ -858,6 +879,9 @@ void input_booster_init(void)
 
 			if (inputbooster_size != 2) {
 				pr_err(ITAG" inputbooster size must be 2!");
+				of_node_put(child_resource_node);
+				of_node_put(resource_node);
+				of_node_put(cnp);
 				return; // error
 			}
 
@@ -874,20 +898,24 @@ void input_booster_init(void)
 
 			resource_node_index++;
 		}
+		of_node_put(resource_node);
 
 		ib_dt->label = of_get_property(cnp, "input_booster,label", NULL);
 		pr_info(ITAG" %s   ib_dt->label : %s\n", __func__, ib_dt->label);
 
 		if (of_property_read_u32(cnp, "input_booster,type", &ib_dt->type)) {
 			pr_err(ITAG" Failed to get type property\n");
+			of_node_put(cnp);
 			break;
 		}
 		if (of_property_read_u32(cnp, "input_booster,head_time", &ib_dt->head_time)) {
 			pr_err(ITAG" Fail Get Head Time\n");
+			of_node_put(cnp);
 			break;
 		}
 		if (of_property_read_u32(cnp, "input_booster,tail_time", &ib_dt->tail_time)) {
 			pr_err(ITAG" Fail Get Tail Time\n");
+			of_node_put(cnp);
 			break;
 		}
 
@@ -899,7 +927,8 @@ void input_booster_init(void)
 
 	ib_init_succeed = is_ib_init_succeed();
 	pr_info(ITAG" Total Input Device Count(%d), IsSuccess(%d)", device_count, ib_init_succeed);
-	ib_init_succeed = input_booster_init_vendor();
+	if (ib_init_succeed)
+		ib_init_succeed = input_booster_init_vendor();
 
 	if (ib_init_succeed)
 		ib_handle_highwq = alloc_workqueue("ib_unbound_high_wq", WQ_UNBOUND | WQ_HIGHPRI,

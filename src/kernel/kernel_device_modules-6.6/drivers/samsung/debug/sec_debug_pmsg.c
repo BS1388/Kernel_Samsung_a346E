@@ -89,7 +89,16 @@ EXPORT_SYMBOL(register_hook_bootstat);
 
 static void secdbg_hook_logger(const char *str, size_t size)
 {
-	int len;
+	size_t len;
+
+	if (!pmsg_buf_ptr || !pmsg_buf_size || !size)
+		return;
+
+	if (size >= pmsg_buf_size) {
+		str += size - pmsg_buf_size;
+		size = pmsg_buf_size;
+		pmsg_buf_idx = 0;
+	}
 
 	if (pmsg_buf_idx + size > pmsg_buf_size) {
 		len = pmsg_buf_size - pmsg_buf_idx;
@@ -133,14 +142,15 @@ static void secdbg_combine_pmsg(char *buffer, size_t count, unsigned int level)
 		tv_kernel = local_clock();
 		rem_nsec = do_div(tv_kernel, 1000000000);
 		time64_to_tm(logger.tv_sec, 0, &tmBuf);
-		logbuf_len = snprintf(logbuf, LOGGER_HEADER_SIZE,
+		logbuf_len = scnprintf(logbuf, LOGGER_HEADER_SIZE,
 				"\n[%5llu.%06lu][%d:%16s] %02d-%02d %02d:%02d:%02d.%03d %5d %5d  ",
 				tv_kernel, rem_nsec / 1000, raw_smp_processor_id(), current->comm,
 				tmBuf.tm_mon + 1, tmBuf.tm_mday,
 				tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec,
 				logger.tv_nsec / 1000000, logger.pid, logger.tid);
 
-		secdbg_hook_logger(logbuf, logbuf_len - 1);
+		if (logbuf_len > 1)
+			secdbg_hook_logger(logbuf, logbuf_len - 1);
 		break;
 	case LOGGER_LEVEL_PREFIX:
 		prio = buffer[0];
@@ -151,7 +161,8 @@ static void secdbg_combine_pmsg(char *buffer, size_t count, unsigned int level)
 		secdbg_hook_logger(logbuf, LOGGER_LEVEL_PREFIX);
 		break;
 	case LOGGER_LEVEL_TEXT:
-		buffer[count - 1] = ' ';
+		if (count > 0)
+			buffer[count - 1] = ' ';
 		secdbg_hook_logger(buffer, count);
 		break;
 	default:
@@ -166,7 +177,10 @@ static int secdbg_hook_pmsg(const char __user *buf, size_t count)
 	struct android_log_header *header;
 	struct pmsg_log_header *pmsg_header;
 
-	if (__copy_from_user(buffer, buf, count))
+	if (!buffer)
+		return -ENOMEM;
+
+	if (copy_from_user(buffer, buf, count))
 		return -EFAULT;
 
 	switch (count) {

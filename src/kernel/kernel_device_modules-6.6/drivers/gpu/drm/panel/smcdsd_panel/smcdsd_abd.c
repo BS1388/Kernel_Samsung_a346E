@@ -415,11 +415,16 @@ static void smcdsd_abd_save_pin(struct abd_protect *abd, struct abd_pin_info *pi
 static void smcdsd_abd_pin_clear_pending_bit(int irq)
 {
 	struct irq_desc *desc;
+	unsigned long flags;
 
 	desc = irq_to_desc(irq);
-	if (desc->irq_data.chip->irq_ack) {
+	if (!desc)
+		return;
+
+	raw_spin_lock_irqsave(&desc->lock, flags);
+	if (desc->irq_data.chip && desc->irq_data.chip->irq_ack)
 		desc->irq_data.chip->irq_ack(&desc->irq_data);
-	}
+	raw_spin_unlock_irqrestore(&desc->lock, flags);
 }
 
 static void smcdsd_abd_pin_enable_irq(int irq, unsigned int on)

@@ -95,9 +95,9 @@ void sec_debug_init_extra_info(struct sec_debug_shared_info *sec_debug_info,
 		pr_crit("%s: cold reset: %d\n", __func__, reset_status);
 		sec_debug_extra_info = &sec_debug_info->sec_debug_extra_info;
 
-		if (reset_status) {
+		if (reset_status && sec_extra_info_size >= SZ_2K) {
 			sec_debug_extra_info_backup = &sec_debug_info->sec_debug_extra_info_backup;
-			sec_debug_extra_info_buf = (char *)sec_debug_info + sec_extra_info_size - SZ_1K;
+			sec_debug_extra_info_buf = (char *)sec_debug_info + sec_extra_info_size - SZ_2K;
 			memcpy(sec_debug_extra_info_backup, sec_debug_extra_info,
 					sizeof(struct sec_debug_panic_extra_info));
 		}
@@ -118,7 +118,8 @@ void sec_debug_set_extra_info(enum sec_debug_extra_buf_type type,
 {
 	va_list args;
 
-	if (sec_debug_extra_info) {
+	if (sec_debug_extra_info && type >= 0 &&
+	    type < ARRAY_SIZE(sec_debug_extra_info->item)) {
 		if (!strlen(sec_debug_extra_info->item[type].val)) {
 			va_start(args, fmt);
 			vsnprintf(sec_debug_extra_info->item[type].val,
@@ -137,27 +138,35 @@ void sec_debug_set_extra_info(enum sec_debug_extra_buf_type type,
 void sec_debug_store_extra_info(int start, int end)
 {
 	int i;
-	int maxlen = MAX_EXTRA_INFO_KEY_LEN + MAX_EXTRA_INFO_VAL_LEN + 10;
 	char *ptr = sec_debug_extra_info_buf;
+	char *buf_end;
+
+	if (!ptr)
+		return;
+
+	buf_end = sec_debug_extra_info_buf + SZ_2K;
 
 	/* initialize extra info output buffer */
 	memset((void *)ptr, 0, SZ_2K);
 
-	if (!sec_debug_extra_info_backup)
+	if (!sec_debug_extra_info_backup || start < 0 ||
+	    start >= ARRAY_SIZE(sec_debug_extra_info_backup->item))
 		return;
 
-	ptr += snprintf(ptr, maxlen, "\"%s\":\"%s\"", sec_debug_extra_info_backup->item[start].key,
+	if (end > ARRAY_SIZE(sec_debug_extra_info_backup->item))
+		end = ARRAY_SIZE(sec_debug_extra_info_backup->item);
+
+	ptr += scnprintf(ptr, buf_end - ptr, "\"%s\":\"%s\"",
+		sec_debug_extra_info_backup->item[start].key,
 		sec_debug_extra_info_backup->item[start].val);
-		
 
 	for (i = start + 1; i < end; i++) {
 		if (ptr + strnlen(sec_debug_extra_info_backup->item[i].key, MAX_EXTRA_INFO_KEY_LEN)
 			 + strnlen(sec_debug_extra_info_backup->item[i].val, MAX_EXTRA_INFO_VAL_LEN)
-			 + MAX_EXTRA_INFO_HDR_LEN > sec_debug_extra_info_buf
-			 + SZ_2K)
+			 + MAX_EXTRA_INFO_HDR_LEN > buf_end)
 			break;
 
-		ptr += snprintf(ptr, maxlen, ",\"%s\":\"%s\"",
+		ptr += scnprintf(ptr, buf_end - ptr, ",\"%s\":\"%s\"",
 			sec_debug_extra_info_backup->item[i].key,
 			sec_debug_extra_info_backup->item[i].val);
 	}
@@ -319,6 +328,8 @@ static void sec_debug_init_base_buffer(void)
 	struct reserved_mem *rmem;
 
 	rmem = secdbg_log_get_rmem("samsung,secdbg-extra-info");
+	if (!rmem)
+		return;
 	sec_extra_info_base = rmem->base;
 
 	sec_debug_info = (struct sec_debug_shared_info *)phys_to_virt(sec_extra_info_base);

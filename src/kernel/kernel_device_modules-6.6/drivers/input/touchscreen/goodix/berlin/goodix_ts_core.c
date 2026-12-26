@@ -1708,14 +1708,18 @@ out:
 static void debug_delayed_work_func(struct work_struct *work)
 {
 	struct goodix_ts_core *cd = goodix_modules.core_data;
-	u8 buf[16 * 34 * 2];
+	u8 buf[40] = {0};
 	u8 put[256] = {0};
 	int i;
 	int cnt = 0;
 
-	cd->hw_ops->read(cd, 0x10308, buf, 40);
-	for (i = 0; i < 40; i++)
-		cnt += sprintf(&put[cnt], "%x,", buf[i]);
+	if (!cd || !cd->hw_ops || !cd->hw_ops->read)
+		return;
+
+	if (cd->hw_ops->read(cd, 0x10308, buf, sizeof(buf)) < 0)
+		return;
+	for (i = 0; i < sizeof(buf); i++)
+		cnt += scnprintf(&put[cnt], sizeof(put) - cnt, "%x,", buf[i]);
 	ts_info("0x10308:%s", put);
 }
 
@@ -2049,6 +2053,12 @@ int goodix_fw_update(struct goodix_ts_core *cd, int update_type, bool force_upda
 	}
 
 	pid_offset = be32_to_cpup((__be32 *)firmware->data) + 6 + 16 + 17;
+	if (pid_offset > firmware->size || firmware->size - pid_offset < 12) {
+		ts_err("firmware pid_offset out of range: %u (size %zu)",
+		       pid_offset, firmware->size);
+		release_firmware(firmware);
+		return -EINVAL;
+	}
 	memcpy(cd->merge_bin_ver.patch_pid, firmware->data + pid_offset, 8);
 	memcpy(cd->merge_bin_ver.patch_vid, firmware->data + pid_offset + 8, 4);
 
@@ -2529,6 +2539,7 @@ static int goodix_ts_probe(struct platform_device *pdev)
 	core_data->plat_data->lpmode = gsx_set_lowpowermode;
 
 	platform_set_drvdata(pdev, core_data);
+	mutex_init(&core_data->modechange_mutex);
 
 	INIT_DELAYED_WORK(&core_data->work_read_info, goodix_ts_read_info_work);
 	INIT_DELAYED_WORK(&core_data->work_print_info, goodix_ts_print_info_work);
@@ -2568,13 +2579,12 @@ retry_dev_confirm:
 	core_data->init_stage = CORE_INIT_STAGE1;
 	goodix_modules.core_data = core_data;
 	core_module_prob_state = CORE_MODULE_PROB_SUCCESS;
-	mutex_init(&core_data->modechange_mutex);
 	ts_info("goodix_ts_core init stage1 success");
 
 	ret = goodix_later_init_thread(core_data);
 	if (ret) {
 		ts_err("Failed to later init");
-		goto err_out;
+		goto err_later_init;
 	}
 
 	goodix_get_custom_library(core_data);
@@ -2609,6 +2619,10 @@ retry_dev_confirm:
 	sec_cmd_send_event_to_user(&core_data->sec, NULL, "RESULT=PROBE_DONE");
 	return 0;
 
+err_later_init:
+	goodix_tools_exit();
+	goodix_ts_unregister_notifier(&core_data->ts_notifier);
+	goodix_ts_power_off(core_data);
 err_out:
 	core_data->init_stage = CORE_INIT_FAIL;
 	core_module_prob_state = CORE_MODULE_PROB_FAILED;
@@ -2635,6 +2649,14 @@ static int goodix_ts_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_INPUT_SEC_NOTIFIER)
 	sec_input_unregister_notify(&core_data->sec_input_nb);
 #endif
+	if (core_data->bus && core_data->bus->ic_type == IC_TYPE_BERLIN_D) {
+#if IS_ENABLED(CONFIG_VBUS_NOTIFIER)
+		vbus_notifier_unregister(&core_data->vbus_nb);
+#if IS_ENABLED(CONFIG_USB_TYPEC_MANAGER_NOTIFIER)
+		manager_notifier_unregister(&core_data->ccic_nb);
+#endif
+#endif
+	}
 	goodix_ts_unregister_notifier(&core_data->ts_notifier);
 	goodix_tools_exit();
 	mutex_destroy(&core_data->modechange_mutex);

@@ -81,21 +81,36 @@ static void secdbg_pcpureg_init(void)
 
 	vaddr = (size_t)secdbg_log_rmem_set_vmap(rmem->base, rmem->size);
 	pr_notice("%s: vmap addr = 0x%llx\n", "secdbg-pcpureg", (unsigned long long)vaddr);
-	
-  	sec_aarch64_mmu_reg = alloc_percpu(sec_debug_mmu_reg_t *);
-  	sec_aarch64_core_reg = alloc_percpu(struct pt_regs *);
-	
-  	for_each_possible_cpu(i) {
-  		*per_cpu_ptr(sec_aarch64_mmu_reg, i) = (sec_debug_mmu_reg_t *)(vaddr + i * SZ_512);
-  		*per_cpu_ptr(sec_aarch64_core_reg, i) = (struct pt_regs *)(vaddr + i * SZ_512 +	sizeof(sec_debug_mmu_reg_t));
-  	}	
+	if (!vaddr)
+		return;
+
+	sec_aarch64_mmu_reg = alloc_percpu(sec_debug_mmu_reg_t *);
+	sec_aarch64_core_reg = alloc_percpu(struct pt_regs *);
+	if (!sec_aarch64_mmu_reg || !sec_aarch64_core_reg) {
+		free_percpu(sec_aarch64_mmu_reg);
+		free_percpu(sec_aarch64_core_reg);
+		sec_aarch64_mmu_reg = NULL;
+		sec_aarch64_core_reg = NULL;
+		return;
+	}
+
+	for_each_possible_cpu(i) {
+		*per_cpu_ptr(sec_aarch64_mmu_reg, i) = (sec_debug_mmu_reg_t *)(vaddr + i * SZ_512);
+		*per_cpu_ptr(sec_aarch64_core_reg, i) = (struct pt_regs *)(vaddr + i * SZ_512 + sizeof(sec_debug_mmu_reg_t));
+	}
 }
 
 void sec_debug_save_core_reg(void *v_regs)
 {
 	struct pt_regs *regs = (struct pt_regs *)v_regs;
-	struct pt_regs *core_reg =
-			*per_cpu_ptr(sec_aarch64_core_reg, smp_processor_id());
+	struct pt_regs *core_reg;
+
+	if (!sec_aarch64_core_reg)
+		return;
+
+	core_reg = *per_cpu_ptr(sec_aarch64_core_reg, smp_processor_id());
+	if (!core_reg)
+		return;
 
 	if (!regs) {
 		asm volatile (
@@ -168,6 +183,8 @@ void sec_debug_save_mmu_reg(sec_debug_mmu_reg_t *mmu_reg)
 
 void sec_debug_init_mmu(void *unused)
 {
+	if (!sec_aarch64_mmu_reg)
+		return;
 	sec_debug_save_mmu_reg(*per_cpu_ptr(sec_aarch64_mmu_reg, raw_smp_processor_id()));
 }
 
@@ -192,10 +209,12 @@ int sec_save_context(int cpu, void *v_regs)
 	local_irq_save(flags);
 	sec_debug_save_core_reg(regs);
 
-	if (cpu == _THIS_CPU) {
-		sec_debug_save_mmu_reg(*per_cpu_ptr(sec_aarch64_mmu_reg, smp_processor_id()));
-	} else {
-		sec_debug_save_mmu_reg(*per_cpu_ptr(sec_aarch64_mmu_reg, cpu));
+	if (sec_aarch64_mmu_reg) {
+		if (cpu == _THIS_CPU) {
+			sec_debug_save_mmu_reg(*per_cpu_ptr(sec_aarch64_mmu_reg, smp_processor_id()));
+		} else {
+			sec_debug_save_mmu_reg(*per_cpu_ptr(sec_aarch64_mmu_reg, cpu));
+		}
 	}
 
 	//crash_setup_regs(&tmp, regs);
@@ -267,6 +286,8 @@ static void sec_dump_one_task_info(struct task_struct *tsk, bool is_main)
 		idx++;
 		state >>= 1;
 	}
+	if (idx >= ARRAY_SIZE(state_array))
+		idx = ARRAY_SIZE(state_array) - 1;
 
 	wchan = secdbg_get_wchan(tsk);
 	snprintf(symname, KSYM_NAME_LEN, "%ps", (void*)wchan);
@@ -281,12 +302,14 @@ static void sec_dump_one_task_info(struct task_struct *tsk, bool is_main)
 		is_main ? '*' : ' ', tsk->comm, symname);
 
 	if (tsk->on_cpu && tsk->on_rq && task_thread_info(tsk)->cpu != smp_processor_id())
-		return;
+		goto out;
 
 	if (tsk->__state == TASK_RUNNING || tsk->__state == TASK_WAKING ||
 			task_contributes_to_load(tsk)) {
 		dump_backtrace(NULL, tsk, KERN_DEFAULT);
 	}
+out:
+	put_task_stack(tsk);
 }
 
 static inline struct task_struct *get_next_thread(struct task_struct *tsk)

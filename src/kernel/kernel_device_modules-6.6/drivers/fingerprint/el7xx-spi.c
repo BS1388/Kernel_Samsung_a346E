@@ -160,11 +160,6 @@ static long el7xx_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return -EINVAL;
 	}
 
-	if (IS_ERR((void __user *)arg)) {
-		pr_err("invalid user space pointer %lu\n", arg);
-		return -EINVAL;
-	}
-
 	/* guard against device removal before, or while,
 	 * we issue this ioctl.
 	 */
@@ -190,8 +185,8 @@ static long el7xx_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		retval = -ENOMEM;
 		goto el7xx_ioctl_out;
 	}
-	if (__copy_from_user(ioc, (void __user *)arg, tmp)) {
-		pr_err("__copy_from_user error\n");
+	if (copy_from_user(ioc, (void __user *)arg, tmp)) {
+		pr_err("copy_from_user error\n");
 		retval = -EFAULT;
 		goto el7xx_ioctl_out;
 	}
@@ -459,7 +454,7 @@ int el7xx_platformInit(struct el7xx_data *etspi)
 			pr_err("gpio_requset el7xx_sleep failed\n");
 			goto el7xx_platformInit_sleep_failed;
 		}
-		gpio_direction_output(etspi->sleepPin, 0);
+		retval = gpio_direction_output(etspi->sleepPin, 0);
 		if (retval < 0) {
 			pr_err("gpio_direction_output SLEEP failed\n");
 			retval = -EBUSY;

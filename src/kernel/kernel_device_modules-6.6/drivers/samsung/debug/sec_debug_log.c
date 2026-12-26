@@ -41,7 +41,11 @@ void *secdbg_log_rmem_set_vmap(phys_addr_t base, phys_addr_t size)
 	void *vaddr;
 
 	page_size = size / PAGE_SIZE;
+	if (page_size <= 0)
+		return NULL;
 	pages = kzalloc(sizeof(struct page *) * page_size, GFP_KERNEL);
+	if (!pages)
+		return NULL;
 	page = phys_to_page(base);
 
 	for (i = 0; i < page_size; i++)
@@ -49,7 +53,7 @@ void *secdbg_log_rmem_set_vmap(phys_addr_t base, phys_addr_t size)
 
 	vaddr = vmap(pages, page_size, VM_NO_GUARD | VM_MAP, prot);
 	kfree(pages);
-	
+
 	pr_notice("%s, base=%llx, size=%llx, vaddr=%llx\n", __func__, base, size, (u64)vaddr);
 
 	return vaddr;
@@ -68,23 +72,24 @@ struct reserved_mem *secdbg_log_get_rmem(const char *compatible)
 		pr_info("%s: no such reserved mem compatable with %s\n", __func__,
 			compatible);
 
-		return 0;
+		return NULL;
 	}
 
 	rmem = of_reserved_mem_lookup(rmem_np);
+	of_node_put(rmem_np);
 	if (!rmem) {
 		pr_info("%s: no such reserved mem compatable with %s\n", __func__,
 			compatible);
 
-		return 0;
+		return NULL;
 	} else if (!rmem->base || !rmem->size) {
 		pr_info("%s: wrong base(0x%llx) or size(0x%llx)\n",
 				__func__, rmem->base, rmem->size);
 
-		return 0;
+		return NULL;
 	}
 
-	pr_info("%s: found (base=%llx, size=%llx)\n", __func__, 
+	pr_info("%s: found (base=%llx, size=%llx)\n", __func__,
 		(unsigned long long)rmem->base, (unsigned long long)rmem->size);
 
 	return rmem;
@@ -101,17 +106,30 @@ static unsigned int last_kmsg_size;
 static void secdbg_save_lastklog(unsigned int lastkbase, unsigned int lastksize)
 {
 	/* provide previous log as last_kmsg */
-	unsigned int pos = *secdbg_klog_buf_pos;
+	unsigned int pos;
+
+	if (!lastkbase || !lastksize || !secdbg_klog_buf || !secdbg_klog_size)
+		return;
+
+	pos = *secdbg_klog_buf_pos;
+	if (pos > secdbg_klog_size)
+		pos = 0;
+
 	last_kmsg_buffer = phys_to_virt(lastkbase);
 
 	if (last_kmsg_buffer) {
 		if (*secdbg_klog_head == 1) {
-			last_kmsg_size = secdbg_klog_size;
-			memcpy(last_kmsg_buffer, &secdbg_klog_buf[pos], secdbg_klog_size - pos);
-			memcpy(&last_kmsg_buffer[secdbg_klog_size - pos], secdbg_klog_buf, pos);
+			unsigned int tail = secdbg_klog_size - pos;
+			unsigned int first = min(tail, lastksize);
+			unsigned int second = min(pos, lastksize - first);
+
+			last_kmsg_size = first + second;
+			memcpy(last_kmsg_buffer, &secdbg_klog_buf[pos], first);
+			if (second)
+				memcpy(&last_kmsg_buffer[first], secdbg_klog_buf, second);
 		} else {
-			last_kmsg_size = pos;
-			memcpy(last_kmsg_buffer, secdbg_klog_buf, lastksize);
+			last_kmsg_size = min(pos, lastksize);
+			memcpy(last_kmsg_buffer, secdbg_klog_buf, last_kmsg_size);
 		}
 		pr_info("%s: saved old log at %u@%p\n",
 			__func__, last_kmsg_size, last_kmsg_buffer);
@@ -165,6 +183,8 @@ static void secdbg_lastkernel_log_init(void)
 	struct reserved_mem *rmem;
 
 	rmem = secdbg_log_get_rmem("samsung,secdbg-last-klog");
+	if (!rmem)
+		return;
 
 	secdbg_lastklog_base = rmem->base;
 	secdbg_lastklog_size = rmem->size;
@@ -217,7 +237,21 @@ static int init_sec_log_proc(void)
 
 static inline void secdbg_hook_kernel_log(const char *text, size_t size)
 {
-	unsigned int pos = *secdbg_klog_buf_pos;
+	unsigned int pos;
+
+	if (!secdbg_klog_buf || !secdbg_klog_buf_pos || !secdbg_klog_size || !size)
+		return;
+
+	if (size >= secdbg_klog_size) {
+		text += size - secdbg_klog_size;
+		size = secdbg_klog_size;
+		*secdbg_klog_buf_pos = 0;
+		*secdbg_klog_head = 1;
+	}
+
+	pos = *secdbg_klog_buf_pos;
+	if (unlikely(pos >= secdbg_klog_size))
+		pos = 0;
 
 	if (likely((unsigned int)size + pos <= secdbg_klog_size))
 		memcpy(&secdbg_klog_buf[pos], text, (unsigned int)size);
@@ -228,11 +262,12 @@ static inline void secdbg_hook_kernel_log(const char *text, size_t size)
 		memcpy(&secdbg_klog_buf[0], text + first, second);
 		*secdbg_klog_head = 1;
 	}
-	(*secdbg_klog_buf_pos) += (unsigned int)size;
+	pos += (unsigned int)size;
 
 	/* Check overflow */
-	if (unlikely(*secdbg_klog_buf_pos >= secdbg_klog_size))
-		*secdbg_klog_buf_pos -= secdbg_klog_size;
+	if (unlikely(pos >= secdbg_klog_size))
+		pos -= secdbg_klog_size;
+	*secdbg_klog_buf_pos = pos;
 }
 
 static void (*hook_init_log)(const char *str, size_t size);
@@ -251,7 +286,7 @@ static void secdbg_klog_console_write(struct console *con, const char *s,
 {
 	secdbg_hook_kernel_log(s, c);
 
- 	if ((hook_init_log) && task_pid_nr(current) == 1)
+	if ((hook_init_log) && task_pid_nr(current) == 1)
 		hook_init_log(s, c);
 }
 
@@ -265,9 +300,18 @@ static struct console secdbg_klog_console = {
 static int secdbg_klog_buf_init(void)
 {
 	unsigned int *klog_magic;
+	unsigned int meta_size = sizeof(*secdbg_klog_head) +
+				 sizeof(*secdbg_klog_buf_pos) +
+				 sizeof(*klog_magic);
+
+	if (klog_rmem_size <= meta_size)
+		return -EINVAL;
 
 	secdbg_klog_buf = secdbg_log_rmem_set_vmap(klog_rmem_base, klog_rmem_size);
-	secdbg_klog_size = klog_rmem_size - (sizeof(*secdbg_klog_head) + sizeof(*secdbg_klog_buf_pos) + sizeof(*klog_magic));
+	if (!secdbg_klog_buf)
+		return -ENOMEM;
+
+	secdbg_klog_size = klog_rmem_size - meta_size;
 	secdbg_klog_head = (unsigned int *)(secdbg_klog_buf + secdbg_klog_size);
 	secdbg_klog_buf_pos = (unsigned int *)(secdbg_klog_buf + secdbg_klog_size + sizeof(*secdbg_klog_head));
 	klog_magic = (unsigned int *)(secdbg_klog_buf + secdbg_klog_size + sizeof(*secdbg_klog_head) + sizeof(*secdbg_klog_buf_pos));
@@ -285,8 +329,10 @@ static int secdbg_klog_buf_init(void)
 		(reset_reason == RR_P) ||
 		(reset_reason == RR_C) ||
 		(reset_reason == RR_M)) {
-		last_kmsg_size = secdbg_lastklog_size;
-		last_kmsg_buffer = phys_to_virt(secdbg_lastklog_base);
+		if (secdbg_lastklog_base && secdbg_lastklog_size) {
+			last_kmsg_size = secdbg_lastklog_size;
+			last_kmsg_buffer = phys_to_virt(secdbg_lastklog_base);
+		}
 		pr_info("%s: previous klog on last_kmsg buffer (stored by lk_aee)\n", __func__);
 	} else {
 		secdbg_save_lastklog(secdbg_lastklog_base, secdbg_lastklog_size);
@@ -300,6 +346,8 @@ static void secdbg_kernel_log_init(void)
 	struct reserved_mem *rmem;
 
 	rmem = secdbg_log_get_rmem("samsung,secdbg-kernel-log");
+	if (!rmem)
+		return;
 
 	klog_rmem_base = rmem->base;
 	klog_rmem_size = rmem->size;
