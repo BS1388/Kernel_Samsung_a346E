@@ -92,6 +92,10 @@ sed -i '/^# >>> a346e-ci$/,/^# <<< a346e-ci$/d' "$gki"
 sed -i 's/^CONFIG_CORESIGHT_SOURCE_ETM4X=.*/# CONFIG_CORESIGHT_SOURCE_ETM4X is not set/' \
   "$SRC"/kernel/kernel_device_modules-6.6/arch/arm64/configs/*defconfig
 
+# ETM4X off => its CoreSight companion modules are not built; drop them from the expected outputs.
+sed -i -E '/coresight-(etm4x|funnel|replicator|tmc)\.ko/d' \
+  "$SRC"/kernel/kernel_device_modules-6.6/kernel/kleaf/mgk_modules.bzl
+
 profile="$SRC/kernel/Google-FDO/kernel.afdo"
 [ "$(stat -c%s "$profile" 2>/dev/null || echo 0)" -gt 1000000 ] \
   || { echo "error: AutoFDO profile missing or invalid: $profile" >&2; exit 1; }
