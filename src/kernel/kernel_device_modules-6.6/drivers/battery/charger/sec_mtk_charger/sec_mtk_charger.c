@@ -88,17 +88,23 @@ static void mtk_charger_test_read(struct mtk_charger_data *charger)
 
 static int mtk_charger_get_vbus_voltage(struct mtk_charger_data *charger)
 {
-	u32 vbus_voltage;
+	u32 vbus_voltage = 0;
+	int ret;
 
-	charger_dev_get_vbus(charger->chg_dev, &vbus_voltage);
+	ret = charger_dev_get_vbus(charger->chg_dev, &vbus_voltage);
+	if (ret < 0)
+		return ret;
 	return (vbus_voltage / 1000);
 }
 
 static int mtk_charger_get_vsys_voltage(struct mtk_charger_data *charger)
 {
-	u32 vsys_voltage;
+	u32 vsys_voltage = 0;
+	int ret;
 
-	charger_dev_get_vsys(charger->chg_dev, &vsys_voltage);
+	ret = charger_dev_get_vsys(charger->chg_dev, &vsys_voltage);
+	if (ret < 0)
+		return ret;
 	pr_info("[DEBUG]%s: vsys_voltage val : %d\n", __func__, vsys_voltage);
 	return (vsys_voltage / 1000);
 }
@@ -337,9 +343,12 @@ static void mtk_charger_set_regulation_voltage(
 
 static int mtk_charger_get_regulation_voltage(struct mtk_charger_data *charger)
 {
-	u32 float_voltage;
+	u32 float_voltage = 0;
+	int ret;
 
-	charger_dev_get_constant_voltage(charger->chg_dev, &float_voltage);
+	ret = charger_dev_get_constant_voltage(charger->chg_dev, &float_voltage);
+	if (ret < 0)
+		return ret;
 	float_voltage /= 1000;
 	pr_info("%s: float voltage val : %d\n",	__func__, float_voltage);
 	return float_voltage;
@@ -1009,7 +1018,7 @@ static int mtk_charger_chg_set_property(struct power_supply *psy,
 				int vbus =
 					mtk_charger_get_vbus_voltage(charger);
 				pr_info("[DEBUG]%s: VBUS: %d\n", __func__, vbus);
-				if (vbus < 4000) {
+				if (vbus >= 0 && vbus < 4000) {
 					pr_info("%s: No Cable, power-off\n",
 						__func__);
 					/* BATFET tuns off with 18s delay */
@@ -1369,11 +1378,14 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, charger);
 
 	charger->chg_dev = get_charger_by_name("primary_chg");
-	if (charger->chg_dev)
+	if (charger->chg_dev) {
 		chr_err("Found primary charger [%s]\n",
 			charger->chg_dev->props.alias_name);
-	else
-		chr_err("*** Error : can't find primary charger ***\n");
+	} else {
+		chr_err("*** Error : can't find primary charger, deferring ***\n");
+		ret = -EPROBE_DEFER;
+		goto err_parse_gpio;
+	}
 
 	if (charger->pdata->charger_name == NULL)
 		charger->pdata->charger_name = "sec-mtk-charger";
@@ -1400,8 +1412,11 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	charger->wqueue = create_singlethread_workqueue(dev_name(charger->dev));
 	if (!charger->wqueue) {
 		dev_err(charger->dev, "%s: fail to create workqueue\n", __func__);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_parse_gpio;
 	}
+
+	INIT_DELAYED_WORK(&charger->aicl_work, mtk_charger_aicl_work);
 
 	mtk_charger_chg_init(charger);
 	charger->input_current = mtk_charger_get_input_current_limit(charger);
@@ -1466,7 +1481,6 @@ static int mtk_charger_probe(struct platform_device *pdev)
 		POWER_SUPPLY_PROP_ONLINE, value);
 #endif
 
-	INIT_DELAYED_WORK(&charger->aicl_work, mtk_charger_aicl_work);
 #if IS_ENABLED(CONFIG_USE_POGO)
 	if (charger->pdata->irq_pogo_int) {
 		INIT_DELAYED_WORK(&charger->pogo_init_work, pogo_init_work);
@@ -1494,14 +1508,15 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	return 0;
 
 err_attrs_create:
+#if IS_ENABLED(CONFIG_VIRTUAL_MUIC)
+	power_supply_unregister(charger->psy_bc12);
+err_power_supply_register_bc12:
+#endif
 	power_supply_unregister(charger->psy_otg);
 err_power_supply_register_otg:
 	power_supply_unregister(charger->psy_chg);
-#if IS_ENABLED(CONFIG_VIRTUAL_MUIC)
-err_power_supply_register_bc12:
-	power_supply_unregister(charger->psy_bc12);
-#endif
 err_power_supply_register:
+	destroy_workqueue(charger->wqueue);
 err_parse_gpio:
 err_parse_dt:
 err_parse_dt_nomem:

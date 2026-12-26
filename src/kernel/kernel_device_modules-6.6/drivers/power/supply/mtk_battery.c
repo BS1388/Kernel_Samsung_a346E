@@ -3272,7 +3272,7 @@ static void sw_uisoc_timer_work_handler(struct work_struct *data)
 	struct mtk_battery *gm;
 
 	gm = container_of(data,
-		struct mtk_battery, one_percent_timer_work);
+		struct mtk_battery, sw_uisoc_timer_work);
 	bm_debug(gm, "[%s] %d %d\n", __func__,
 		gm->soc, gm->ui_soc);
 	if (gm->soc > gm->ui_soc)
@@ -3333,6 +3333,7 @@ void fg_check_bootmode(struct device *dev,
 			gm->bootmode = tag->bootmode;
 			gm->boottype = tag->boottype;
 		}
+		of_node_put(boot_node);
 	}
 }
 
@@ -3341,7 +3342,7 @@ int fg_check_lk_swocv(struct device *dev,
 {
 	struct device_node *boot_node = NULL;
 	int len = 0;
-	char temp[10];
+	char temp[16];
 	int *prop;
 
 	boot_node = of_parse_phandle(dev->of_node, "bootmode", 0);
@@ -3351,12 +3352,14 @@ int fg_check_lk_swocv(struct device *dev,
 		prop = (void *)of_get_property(
 			boot_node, "atag,fg_swocv_v", &len);
 
-		if (prop == NULL) {
+		if (prop == NULL || len <= 0) {
 			bm_err(gm, "fg_swocv_v prop == NULL, len=%d\n", len);
 		} else {
-			snprintf(temp, (len + 1), "%s", (char *)prop);
-			if (kstrtoint(temp, 10, &gm->ptim_lk_v))
+			snprintf(temp, min_t(size_t, sizeof(temp), len + 1), "%s", (char *)prop);
+			if (kstrtoint(temp, 10, &gm->ptim_lk_v)) {
+				of_node_put(boot_node);
 				return -EINVAL;
+			}
 
 			bm_err(gm, "temp %s gm->ptim_lk_v=%d\n",
 					temp, gm->ptim_lk_v);
@@ -3365,12 +3368,14 @@ int fg_check_lk_swocv(struct device *dev,
 		prop = (void *)of_get_property(
 			boot_node, "atag,fg_swocv_i", &len);
 
-		if (prop == NULL) {
+		if (prop == NULL || len <= 0) {
 			bm_err(gm, "fg_swocv_i prop == NULL, len=%d\n", len);
 		} else {
-			snprintf(temp, (len + 1), "%s", (char *)prop);
-			if (kstrtoint(temp, 10, &gm->ptim_lk_i))
+			snprintf(temp, min_t(size_t, sizeof(temp), len + 1), "%s", (char *)prop);
+			if (kstrtoint(temp, 10, &gm->ptim_lk_i)) {
+				of_node_put(boot_node);
 				return -EINVAL;
+			}
 
 			bm_err(gm, "temp %s gm->ptim_lk_i=%d\n",
 					temp, gm->ptim_lk_i);
@@ -3378,16 +3383,19 @@ int fg_check_lk_swocv(struct device *dev,
 		prop = (void *)of_get_property(
 			boot_node, "atag,shutdown_time", &len);
 
-		if (prop == NULL) {
+		if (prop == NULL || len <= 0) {
 			bm_err(gm, "shutdown_time prop == NULL, len=%d\n", len);
 		} else {
-			snprintf(temp, (len + 1), "%s", (char *)prop);
-			if (kstrtoint(temp, 10, &gm->pl_shutdown_time))
+			snprintf(temp, min_t(size_t, sizeof(temp), len + 1), "%s", (char *)prop);
+			if (kstrtoint(temp, 10, &gm->pl_shutdown_time)) {
+				of_node_put(boot_node);
 				return -EINVAL;
+			}
 
 			bm_err(gm, "temp %s gm->pl_shutdown_time=%d\n",
 					temp, gm->pl_shutdown_time);
 		}
+		of_node_put(boot_node);
 	}
 
 	bm_err(gm, "%s swocv_v:%d swocv_i:%d shutdown_time:%d\n",

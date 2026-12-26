@@ -1381,13 +1381,15 @@ static int bs_psy_get_property(struct power_supply *psy,
 		}
 		if (IS_ERR_OR_NULL(bs_data->chg_psy)) {
 			pr_err("%s Couldn't get chg_psy\n", __func__);
-			ret = 4350;
+			val->intval = 4350;
+			ret = 0;
 		} else {
 			ret = power_supply_get_property(bs_data->chg_psy,
 				POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE, val);
 			if (ret < 0) {
 				pr_err("get CV property fail\n");
-				ret = 4350;
+				val->intval = 4350;
+				ret = 0;
 			}
 		}
 		break;
@@ -1395,6 +1397,8 @@ static int bs_psy_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN:
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
+		val->intval = gauge_get_int_property(bm->gm1,
+			GAUGE_PROP_BATTERY_VOLTAGE);
 		break;
 	case POWER_SUPPLY_EXT_PROP_MIN ... POWER_SUPPLY_EXT_PROP_MAX:
 		switch (ext_psp) {
@@ -1698,14 +1702,17 @@ void bm_battery_service_init(struct mtk_battery_manager *bm)
 	bm->bs_data.psy =
 	power_supply_register(
 		bm->dev, &bm->bs_data.psd, &bm->bs_data.psy_cfg);
-	if (IS_ERR(bm->bs_data.psy))
+	if (IS_ERR(bm->bs_data.psy)) {
 		pr_err("[BAT_probe] power_supply_register Battery Fail !!\n");
+		bm->bs_data.psy = NULL;
+	}
 
 	bm->gm1->fixed_uisoc = 0xffff;
 	if (bm->gm_no == 2)
 		bm->gm2->fixed_uisoc = 0xffff;
 
-	mtk_battery_external_power_changed(bm->bs_data.psy);
+	if (!IS_ERR_OR_NULL(bm->bs_data.psy))
+		mtk_battery_external_power_changed(bm->bs_data.psy);
 }
 
 void mtk_bm_send_to_user(struct mtk_battery_manager *bm, u32 pid,
@@ -2083,8 +2090,8 @@ static int mtk_bm_probe(struct platform_device *pdev)
 		pr_err("[%s]gauge configuration is incorrect\n", __func__);
 
 	if (bm->gm1 == NULL && bm->gm2 == NULL) {
-		pr_err("[%s]disable gauge because can not find gm!\n", __func__);
-		return 0;
+		pr_err("[%s]gauge not ready yet, deferring probe\n", __func__);
+		return -EPROBE_DEFER;
 	}
 
 
@@ -2102,6 +2109,8 @@ static int mtk_bm_probe(struct platform_device *pdev)
 
 	bm->bm_wakelock = wakeup_source_register(NULL, "battery_manager_wakelock");
 	spin_lock_init(&bm->slock);
+	bm->sdc.sdc_wakelock = wakeup_source_register(NULL, "battery_manager_sdc_wakelock");
+	spin_lock_init(&bm->sdc.slock);
 
 #ifdef CONFIG_PM
 	bm->pm_notifier.notifier_call = bm_pm_event;
@@ -2129,9 +2138,6 @@ static int mtk_bm_probe(struct platform_device *pdev)
 	mtk_bm_create_netlink(pdev);
 
 	mtk_power_misc_init(bm, &bm->sdc);
-
-	bm->sdc.sdc_wakelock = wakeup_source_register(NULL, "battery_manager_sdc_wakelock");
-	spin_lock_init(&bm->sdc.slock);
 
 	return 0;
 }

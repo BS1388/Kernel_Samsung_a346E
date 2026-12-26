@@ -279,7 +279,7 @@ int get_cs_side_battery_current(struct mtk_charger *info, int *ibat)
 static int get_pmic_vbus(struct mtk_charger *info, int *vchr)
 {
 	union power_supply_propval prop = {0};
-	static struct power_supply *chg_psy;
+	struct power_supply *chg_psy;
 	int ret;
 
 	chg_psy = power_supply_get_by_name("mtk_charger_type");
@@ -289,6 +289,7 @@ static int get_pmic_vbus(struct mtk_charger *info, int *vchr)
 	} else {
 		ret = power_supply_get_property(chg_psy,
 			POWER_SUPPLY_PROP_VOLTAGE_NOW, &prop);
+		power_supply_put(chg_psy);
 	}
 	*vchr = prop.intval;
 

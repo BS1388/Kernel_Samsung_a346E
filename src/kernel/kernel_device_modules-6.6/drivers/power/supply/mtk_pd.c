@@ -1906,8 +1906,10 @@ static int mtk_pd_probe(struct platform_device *pdev)
 #endif
 	pd->tcpc_dev = tcpc_dev_get_by_name("type_c_port0");
 	if (!pd->tcpc_dev) {
-		pr_err("%s get tcpc dev fail\n", __func__);
-		return -ENODEV;
+		pr_err("%s get tcpc dev fail, deferring\n", __func__);
+		if (!IS_ERR_OR_NULL(pd->alg))
+			chg_alg_device_unregister(pd->alg);
+		return -EPROBE_DEFER;
 	}
 
 	pd->pd_nb.notifier_call = pdc_tcp_notifier_call;
@@ -1916,7 +1918,9 @@ static int mtk_pd_probe(struct platform_device *pdev)
 			TCP_NOTIFY_TYPE_ALL);
 	if (ret < 0) {
 		pr_notice("%s: register tcpc notifer fail\n", __func__);
-		return -EINVAL;
+		if (!IS_ERR_OR_NULL(pd->alg))
+			chg_alg_device_unregister(pd->alg);
+		return ret;
 	}
 #endif
 

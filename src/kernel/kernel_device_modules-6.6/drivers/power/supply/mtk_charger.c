@@ -3087,6 +3087,7 @@ static void charger_status_check(struct mtk_charger *info)
 			if (status.intval == POWER_SUPPLY_STATUS_NOT_CHARGING)
 				charging = false;
 		}
+		power_supply_put(chg_psy);
 	}
 	if (charging != info->is_charging)
 		power_supply_changed(info->psy1);
@@ -3648,6 +3649,8 @@ static int psy_charger_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CHARGE_NOW:
 		ret = charger_dev_get_adc(info->chg1_dev,
 			ADC_CHANNEL_VBAT, &chg_vbat, &vbat_max);
+		if (ret < 0)
+			return ret;
 		val->intval = chg_vbat;
 		break;
 	default:

@@ -2383,6 +2383,11 @@ static int get_charger_zcv(struct mtk_gauge *gauge_dev)
 
 	ret = power_supply_get_property(chg_psy,
 		POWER_SUPPLY_PROP_VOLTAGE_BOOT, &val);
+	power_supply_put(chg_psy);
+	if (ret < 0) {
+		bm_err(gauge_dev->gm, "[%s] get VOLTAGE_BOOT fail, ret=%d\n", __func__, ret);
+		return ret;
+	}
 
 	bm_err(gauge_dev->gm, "[%s]_hw_ocv_chgin=%d, ret=%d\n", __func__, val.intval, ret);
 
@@ -3603,10 +3608,16 @@ static long adc_cali_ioctl(
 	struct mtk_battery *gm;
 
 	gm = get_mtk_battery();
+	if (!gm || !gm->gauge)
+		return -ENODEV;
 
 	mutex_lock(&gm->gauge->fg_mutex);
 	user_data_addr = (int *)arg;
 	ret = copy_from_user(adc_in_data, user_data_addr, sizeof(adc_in_data));
+	if (ret) {
+		mutex_unlock(&gm->gauge->fg_mutex);
+		return -EFAULT;
+	}
 	if (adc_in_data[1] < 0) {
 		bm_err(gm, "%s unknown data: %d\n", __func__, adc_in_data[1]);
 		mutex_unlock(&gm->gauge->fg_mutex);
@@ -3748,14 +3759,13 @@ static int adc_cali_cdev_init(struct platform_device *pdev)
 	struct mtk_battery *gm;
 
 	gm = get_mtk_battery();
-	if (gm != NULL)
-		mutex_init(&gm->gauge->fg_mutex);
-
 	ret = alloc_chrdev_region(&bat_cali_devno, 0, 1, BAT_CALI_DEVNAME);
 	if (ret)
 		bm_err(gm, "Error: Can't Get Major number for adc_cali\n");
 
 	bat_cali_cdev = cdev_alloc();
+	if (!bat_cali_cdev)
+		return -ENOMEM;
 	bat_cali_cdev->owner = THIS_MODULE;
 	bat_cali_cdev->ops = &adc_cali_fops;
 	ret = cdev_add(bat_cali_cdev, bat_cali_devno, 1);
@@ -3764,6 +3774,11 @@ static int adc_cali_cdev_init(struct platform_device *pdev)
 
 	bat_cali_major = MAJOR(bat_cali_devno);
 	bat_cali_class = class_create(BAT_CALI_DEVNAME);
+	if (IS_ERR(bat_cali_class)) {
+		bm_err(gm, "%s, Failed to create bat_cali_class\n", __func__);
+		cdev_del(bat_cali_cdev);
+		return PTR_ERR(bat_cali_class);
+	}
 	class_dev = (struct class_device *)device_create(bat_cali_class,
 		NULL,
 		bat_cali_devno,
@@ -3771,8 +3786,9 @@ static int adc_cali_cdev_init(struct platform_device *pdev)
 
 	if (IS_ERR(class_dev)) {
 		bm_err(gm, "%s, Failed to create cdev_device\n", __func__);
+		class_destroy(bat_cali_class);
 		cdev_del(bat_cali_cdev);
-		return PTR_ERR(bat_cali_cdev);
+		return PTR_ERR(class_dev);
 	}
 	return 0;
 }
@@ -3801,6 +3817,7 @@ static int mt6359_gauge_probe(struct platform_device *pdev)
 	dev_set_drvdata(&pdev->dev, gauge);
 	gauge->pdev = pdev;
 	mutex_init(&gauge->ops_lock);
+	mutex_init(&gauge->fg_mutex);
 
 	gauge->irq_no[COULOMB_H_IRQ] =
 		platform_get_irq_byname(pdev, "COULOMB_H");
@@ -3877,6 +3894,11 @@ static int mt6359_gauge_probe(struct platform_device *pdev)
 	gauge->psy_cfg.drv_data = gauge;
 	gauge->psy = power_supply_register(&pdev->dev, &gauge->psy_desc,
 			&gauge->psy_cfg);
+	if (IS_ERR(gauge->psy)) {
+		dev_err(&pdev->dev, "failed to register mtk-gauge psy (%ld)\n",
+			PTR_ERR(gauge->psy));
+		return PTR_ERR(gauge->psy);
+	}
 	mt6359_sysfs_create_group(gauge);
 	initial_set(gauge, 0, 0);
 	battery_init(pdev);

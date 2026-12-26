@@ -171,6 +171,11 @@ int sec_dfp_uvdm_out_request_message(void *data, int size)
 		return -ENXIO;
 	}
 
+	if (!data || size <= 0 || size > MAX_INPUT_DATA) {
+		pr_err("%s invalid size(%d)\n", __func__, size);
+		return -EINVAL;
+	}
+
 	set_uvdm_header(&pd_port->uvdm_data_obj[0], SAMSUNG_VENDOR_ID, 0);
 	set_endian(data, rcv_data, size);
 
@@ -231,13 +236,15 @@ int sec_dfp_uvdm_out_request_message(void *data, int size)
 					(uint8_t *)&pd_port->uvdm_data_obj[3];
 				for (i = 0; i < SEC_UVDM_MAXDATA_FIRST; i++)
 					SEC_DATA[i] =
-						rcv_data[received_data_index++];
+						(received_data_index < MAX_INPUT_DATA) ?
+						rcv_data[received_data_index++] : 0;
 			} else {
 				SEC_DATA =
 					(uint8_t *)&pd_port->uvdm_data_obj[2];
 				for (i = 0; i < SEC_UVDM_MAXDATA_NORMAL; i++)
 					SEC_DATA[i] =
-						rcv_data[received_data_index++];
+						(received_data_index < MAX_INPUT_DATA) ?
+						rcv_data[received_data_index++] : 0;
 			}
 
 			set_sec_uvdm_tx_tailer(&pd_port->uvdm_data_obj[0]);
@@ -430,6 +437,11 @@ int sec_dfp_uvdm_in_request_message(void *data)
 		pd_port->uvdm_in_ok = 0;
 		sec_dfp_send_uvdm(pd_port, 2);
 	} while (cur_set_num < total_set_num);
+
+	if (size < 0 || size > MAX_INPUT_DATA || size > rcv_data_size) {
+		pr_err("%s invalid size(%d) rcv(%d)\n", __func__, size, rcv_data_size);
+		return -EINVAL;
+	}
 
 	set_endian(in_data, data, size);
 	return size;

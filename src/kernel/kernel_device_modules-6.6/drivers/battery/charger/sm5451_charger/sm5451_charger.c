@@ -2178,10 +2178,11 @@ static int sm5451_charger_suspend(struct device *dev)
 	struct i2c_client *i2c = container_of(dev, struct i2c_client, dev);
 	struct sm5451_charger *sm5451 = i2c_get_clientdata(i2c);
 
-	if (device_may_wakeup(dev))
-		enable_irq_wake(sm5451->irq);
-
-	disable_irq(sm5451->irq);
+	if (sm5451->irq > 0) {
+		if (device_may_wakeup(dev))
+			enable_irq_wake(sm5451->irq);
+		disable_irq(sm5451->irq);
+	}
 
 	return 0;
 }
@@ -2191,10 +2192,11 @@ static int sm5451_charger_resume(struct device *dev)
 	struct i2c_client *i2c = container_of(dev, struct i2c_client, dev);
 	struct sm5451_charger *sm5451 = i2c_get_clientdata(i2c);
 
-	if (device_may_wakeup(dev))
-		disable_irq_wake(sm5451->irq);
-
-	enable_irq(sm5451->irq);
+	if (sm5451->irq > 0) {
+		if (device_may_wakeup(dev))
+			disable_irq_wake(sm5451->irq);
+		enable_irq(sm5451->irq);
+	}
 
 	return 0;
 }

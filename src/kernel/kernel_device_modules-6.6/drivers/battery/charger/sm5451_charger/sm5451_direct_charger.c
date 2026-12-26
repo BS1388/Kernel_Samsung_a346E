@@ -1516,12 +1516,12 @@ static void x2bat_pre_cc_work(struct work_struct *work)
 
 static void x2bat_cc_work(struct work_struct *work)
 {
-	struct sm_dc_info *sm_dc = container_of(work, struct sm_dc_info, pre_cc_work.work);
+	struct sm_dc_info *sm_dc = container_of(work, struct sm_dc_info, cc_work.work);
 	int ret, adc_ibus, adc_ibus_s, adc_vbus, adc_vbat;
 	u8 loop_status = LOOP_INACTIVE;
 
 	pr_info("%s %s: (CI_GL=%dmA)\n", sm_dc->name, __func__, sm_dc->wq.ci_gl);
-	ret = x2bat_check_error_state(sm_dc, SM_DC_PRE_CC);
+	ret = x2bat_check_error_state(sm_dc, SM_DC_CC);
 	if (ret < 0)
 		return;
 	if (ret == SM_DC_ERR_VBATREG)
@@ -1533,7 +1533,7 @@ static void x2bat_cc_work(struct work_struct *work)
 	else if (ret == SM_DC_ERR_IBUSREG_M)
 		loop_status = LOOP_IBUSREG_M;
 
-	ret = update_work_state(sm_dc, SM_DC_PRE_CC);
+	ret = update_work_state(sm_dc, SM_DC_CC);
 	if (ret < 0)
 		return;
 

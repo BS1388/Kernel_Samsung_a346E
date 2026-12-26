@@ -63,7 +63,7 @@ static void sbn_destroy_device(struct sbn_dev *ndev)
 
 static struct sbn_dev *sbn_find_device(struct notifier_block *nb)
 {
-	struct sbn_dev *ndev = NULL;
+	struct sbn_dev *ndev = NULL, *found = NULL;
 
 	if (!nb)
 		return NULL;
@@ -71,13 +71,15 @@ static struct sbn_dev *sbn_find_device(struct notifier_block *nb)
 	mutex_lock(&noti_lock);
 
 	list_for_each_entry(ndev, &sb_notify.dev_list, list) {
-		if (ndev->nb == nb)
+		if (ndev->nb == nb) {
+			found = ndev;
 			break;
+		}
 	}
 
 	mutex_unlock(&noti_lock);
 
-	return ndev;
+	return found;
 }
 
 static int sb_notify_init(void)

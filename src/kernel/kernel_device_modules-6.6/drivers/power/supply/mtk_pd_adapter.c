@@ -266,10 +266,10 @@ static int pd_get_status(struct adapter_device *dev, struct adapter_status *sta)
 static bool pd_is_src_usb_suspend_support(struct adapter_device *dev)
 {
 	struct mtk_pd_adapter_info *info = adapter_dev_get_drvdata(dev);
-	int ret = (int) MTK_ADAPTER_ERROR, active_idx = 0;
+	int active_idx = 0;
 
 	if (info == NULL)
-		return ret;
+		return false;
 
 	mutex_lock(&info->idx_lock);
 	active_idx = info->active_idx;
@@ -281,10 +281,10 @@ static bool pd_is_src_usb_suspend_support(struct adapter_device *dev)
 static bool pd_is_src_usb_communication_capable(struct adapter_device *dev)
 {
 	struct mtk_pd_adapter_info *info = adapter_dev_get_drvdata(dev);
-	int ret = (int) MTK_ADAPTER_ERROR, active_idx = 0;
+	int active_idx = 0;
 
 	if (info == NULL)
-		return ret;
+		return false;
 
 	mutex_lock(&info->idx_lock);
 	active_idx = info->active_idx;
@@ -393,7 +393,7 @@ static inline int pd_get_cap_pdo(struct mtk_pd_adapter_info *info,
 		if (pd_cap.type[i] == 0)
 			cap->type[j] = MTK_PD;
 		else if (pd_cap.type[i] == 2)
-			cap->type[i] = MTK_PD_VPDO;
+			cap->type[j] = MTK_PD_VPDO;
 		else if (pd_cap.type[i] == 3)
 			cap->type[j] = MTK_PD_APDO;
 		else
@@ -677,7 +677,7 @@ static void mtk_pd_adapter_remove_helper(struct mtk_pd_adapter_info *info)
 		if (ret < 0)
 			return;
 	}
-	if (IS_ERR(info->adapter))
+	if (IS_ERR_OR_NULL(info->adapter))
 		return;
 	adapter_device_unregister(info->adapter);
 }
@@ -725,9 +725,9 @@ static int mtk_pd_adapter_probe(struct platform_device *pdev)
 
 		info->tcpc[i] = tcpc_dev_get_by_name(name);
 		if (!info->tcpc[i]) {
-			dev_notice(info->dev, "%s get %s fail\n",
+			dev_notice(info->dev, "%s get %s fail, deferring\n",
 					      __func__, name);
-			ret = -ENODEV;
+			ret = -EPROBE_DEFER;
 			goto out;
 		}
 

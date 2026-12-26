@@ -377,7 +377,7 @@ static int mt6359p_regulator_set_mode(struct regulator_dev *rdev,
 						 info->modeset_mask,
 						 val);
 		} else if (curr_mode == REGULATOR_MODE_IDLE) {
-			val = MT6359P_BUCK_MODE_NORMAL << info->modeset_shift;
+			val = MT6359P_BUCK_MODE_NORMAL << info->lp_mode_shift;
 			ret = regmap_update_bits(rdev->regmap,
 						 info->lp_mode_reg,
 						 info->lp_mode_mask,
@@ -386,7 +386,7 @@ static int mt6359p_regulator_set_mode(struct regulator_dev *rdev,
 		}
 		break;
 	case REGULATOR_MODE_IDLE:
-		val = (MT6359P_BUCK_MODE_LP >> 1) << info->modeset_shift;
+		val = (MT6359P_BUCK_MODE_LP >> 1) << info->lp_mode_shift;
 		ret = regmap_update_bits(rdev->regmap,
 					 info->lp_mode_reg,
 					 info->lp_mode_mask,
@@ -680,7 +680,7 @@ static struct mt6359p_regulator_info mt6359p_regulators[] = {
 		     MT6359P_RG_BUCK_VPROC1_LP_SHIFT,
 		     MT6359P_RG_VPROC1_FCCM_ADDR, MT6359P_RG_VPROC1_FCCM_SHIFT),
 	MT6359P_BUCK("buck-vcore-sshub", VCORE_SSHUB, 506250, 1300000, 6250, 0,
-		     mt_volt_range2, MT6359P_RG_BUCK_VGPU11_SSHUB_EN_ADDR,
+		     mt_volt_range8, MT6359P_RG_BUCK_VGPU11_SSHUB_EN_ADDR,
 		     MT6359P_DA_VCORE_EN_ADDR,
 		     MT6359P_RG_BUCK_VGPU11_SSHUB_VOSEL_ADDR,
 		     MT6359P_RG_BUCK_VGPU11_SSHUB_VOSEL_MASK,

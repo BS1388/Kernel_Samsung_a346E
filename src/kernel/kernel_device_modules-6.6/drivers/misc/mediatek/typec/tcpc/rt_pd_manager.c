@@ -217,6 +217,7 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 						&rpmd->partner_desc[idx]);
 			if (IS_ERR(rpmd->partner[idx])) {
 				ret = PTR_ERR(rpmd->partner[idx]);
+				rpmd->partner[idx] = NULL;
 				dev_notice(rpmd->dev,
 				"%s typec register partner fail(%d)\n",
 					   __func__, ret);
@@ -681,9 +682,9 @@ static int rt_pd_manager_probe(struct platform_device *pdev)
 
 		rpmd->tcpc[i] = tcpc_dev_get_by_name(name);
 		if (!rpmd->tcpc[i]) {
-			dev_notice(rpmd->dev, "%s get %s fail\n",
+			dev_notice(rpmd->dev, "%s get %s fail, deferring\n",
 					      __func__, name);
-			ret = -ENODEV;
+			ret = -EPROBE_DEFER;
 			goto out;
 		}
 

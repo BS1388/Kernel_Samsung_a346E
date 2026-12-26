@@ -464,8 +464,11 @@ static int mt6360_regulator_probe(struct platform_device *pdev)
 	}
 
 	fwnode = device_get_named_child_node(pdev->dev.parent, "regulator");
-	if (fwnode && fwnode_property_read_u8_array(fwnode, "pwr-off-seq", mrd->pwr_off_seq,
-						    MT6360_NUMS_OF_PWROFF_CHAN))
+	if (fwnode &&
+	    fwnode_property_read_u8_array(fwnode, "pwr-off-seq", mrd->pwr_off_seq,
+					  MT6360_NUMS_OF_PWROFF_CHAN) &&
+	    fwnode_property_read_u8_array(fwnode, "pwr_off_seq", mrd->pwr_off_seq,
+					  MT6360_NUMS_OF_PWROFF_CHAN))
 		dev_info(mrd->dev, "Failed to parse pwr-off-seq\n");
 
 	if (fwnode && fwnode_property_read_u32(fwnode, "sdcard-hlact", &sdcard_hlact))
