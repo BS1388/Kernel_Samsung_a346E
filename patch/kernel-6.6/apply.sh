@@ -70,7 +70,7 @@ for p in "${PATCHES[@]}"; do
 
   if patch "${args[@]}" < "$p" > /tmp/kpatch.log 2>&1; then
     echo "  OK       $base"
-  elif grep -qE "Reversed \(or previously applied\)|which already exists|which does not exist|Skipping patch" /tmp/kpatch.log; then
+  elif grep -qE "Reversed \(or previously applied\)|which already exists|which does not exist" /tmp/kpatch.log; then
     # --forward on an already patched tree, or --revert on a pristine one:
     #   "Reversed (or previously applied) patch detected"      (edited file)
     #   "would create the file ..., which already exists"      (new file, apply)

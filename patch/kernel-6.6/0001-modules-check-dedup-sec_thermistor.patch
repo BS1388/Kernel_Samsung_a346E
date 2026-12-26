@@ -15,9 +15,9 @@ index 4c8da90de..3fc6ce93a 100755
  
 -# Check uniqueness of module names
 +if [ -f "$1" ]; then
-+	tmp_sorted=$(mktemp)
-+	sort -u "$1" -o "$tmp_sorted" 2>/dev/null || cp "$1" "$tmp_sorted"
-+	mv "$tmp_sorted" "$1" 2>/dev/null || true
++	tmp_dedup=$(mktemp)
++	awk '!seen[$0]++' "$1" > "$tmp_dedup" 2>/dev/null || cp "$1" "$tmp_dedup"
++	mv "$tmp_dedup" "$1" 2>/dev/null || true
 +fi
 +
 +# Check uniqueness of module names (only error if different paths share same basename)

@@ -9,7 +9,9 @@ patch/kernel-6.6/
 ├── apply.sh                                    <- applies / checks / reverts
 ├── 0001-modules-check-dedup-sec_thermistor.patch
 ├── 0002-restore-loop_h-for-zram_ext.patch
-└── 0003-samsung-kdp-cred-compat-symbols.patch  <- the Bluetooth fix
+├── 0003-samsung-kdp-cred-compat-symbols.patch  <- the Bluetooth fix
+├── 0004-coresight-etm4x-disable-autofdo.patch
+└── 0005-GKI-below-fix_sysvipc_kabi.patch
 ```
 
 ## Updating `kernel-6.6` (the whole point of this folder)
@@ -20,10 +22,10 @@ rm -rf kernel-6.6
 patch/kernel-6.6/apply.sh
 ```
 
-That is it. In CI you do not even do that: `build_kernel.sh` calls `apply.sh`
-on every build (`prepare_workspace → apply_kernel66_patches`), and the CI job
-**#4 Patches** dry-runs it first, so a patch that no longer fits the new tree
-fails the run in one minute instead of 50 minutes into the compile.
+That is it. In CI you do not even do that: `ci/prepare.sh` and `build.py` call
+`apply.sh` on every build, and `apply.sh --check` can dry-run all patches up
+front so a patch that no longer fits a new tree fails immediately instead of
+mid-compile.
 
 ```bash
 patch/kernel-6.6/apply.sh --check     # dry-run, changes nothing
@@ -40,16 +42,18 @@ folder is called.
 ### `0001-modules-check-dedup-sec_thermistor.patch`
 `scripts/modules-check.sh`
 
-Kbuild lists `sec_thermistor.ko` twice with the *same path* in `modules.order`,
-and 6.6's checker treats any duplicate basename as a fatal name conflict:
+Kbuild may list `sec_thermistor.ko` twice with the *same path* in
+`modules.order`, and 6.6's checker treats any duplicate basename as a fatal
+name conflict:
 
 ```
 error: the following would cause module name conflict:
   drivers/samsung/pm/sec_thermistor/sec_thermistor.ko
 ```
 
-The patch dedups `modules.order` (`sort -u`) and only errors when two
-*different* paths share a basename — the case the check actually exists for.
+The patch deduplicates `modules.order` in-order (`awk '!seen[$0]++'`) so module
+load order is preserved, and still errors when two *different* paths share a
+basename — the case the check actually exists for.
 
 ### `0002-restore-loop_h-for-zram_ext.patch`
 `include/linux/loop.h` (file re-added)
@@ -95,6 +99,16 @@ only exports the vanilla behaviour under those names, plus `kdp_get_usecount`,
 `is_kdp_protect_addr()` and `security_integrity_current()` (both return 0) and
 `kdp_enable = false`. The whole block is wrapped in `#ifndef CONFIG_KDP_CRED`,
 so a real KDP tree is unaffected.
+
+### `0004-coresight-etm4x-disable-autofdo.patch`
+`drivers/hwtracing/coresight/Makefile`
+
+Disables AutoFDO instrumentation only for `coresight-etm4x-{core,sysfs,cfg}.o`
+to avoid Clang 18 AutoFDO ICE on `etm4x` while keeping the `coresight_etm4x`
+module built and enabled.
+
+### `0005-GKI-below-fix_sysvipc_kabi.patch`
+Preserves SysV IPC KABI compatibility under GKI.
 
 ## Adding a new fix
 

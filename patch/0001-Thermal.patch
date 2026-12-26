@@ -26,66 +26,6 @@ index 38d21995a..a7da5d391 100644
  		*floor_idx = GPUPPM_KEEP_IDX;
  		break;
  	case LIMIT_SRAMRC:
-@@ -322,55 +312,19 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
- 			*floor_idx = GPUPPM_RESET_IDX;
- 		break;
- 	case LIMIT_BATT_OC:
--		/* limit info: freq */
--		if (ceiling_info > 0) {
--			if (target == TARGET_STACK)
--				*ceiling_idx = __gpufreq_get_idx_by_fstack(
--					(unsigned int)ceiling_info);
--			else
--				*ceiling_idx = __gpufreq_get_idx_by_fgpu(
--					(unsigned int)ceiling_info);
--		} else
--			*ceiling_idx = ceiling_info;
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_BATT_PERCENT:
--		/* limit info: freq */
--		if (ceiling_info > 0) {
--			if (target == TARGET_STACK)
--				*ceiling_idx = __gpufreq_get_idx_by_fstack(
--					(unsigned int)ceiling_info);
--			else
--				*ceiling_idx = __gpufreq_get_idx_by_fgpu(
--					(unsigned int)ceiling_info);
--		} else
--			*ceiling_idx = ceiling_info;
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_LOW_BATT:
--		/* limit info: freq */
--		if (ceiling_info > 0) {
--			if (target == TARGET_STACK)
--				*ceiling_idx = __gpufreq_get_idx_by_fstack(
--					(unsigned int)ceiling_info);
--			else
--				*ceiling_idx = __gpufreq_get_idx_by_fgpu(
--					(unsigned int)ceiling_info);
--		} else
--			*ceiling_idx = ceiling_info;
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_PBM:
--		/* limit info: power */
--		if (ceiling_info > 0) {
--			if (target == TARGET_STACK)
--				*ceiling_idx = __gpufreq_get_idx_by_pstack(
--					(unsigned int)ceiling_info);
--			else
--				*ceiling_idx = __gpufreq_get_idx_by_pgpu(
--					(unsigned int)ceiling_info);
--		} else
--			*ceiling_idx = GPUPPM_RESET_IDX;
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_APIBOOST:
 diff --git a/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2_legacy/gpuppm_legacy.c b/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2_legacy/gpuppm_legacy.c
 index f6bf930bd..3ab9ca8c1 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/gpu/mediatek/gpufreq/v2_legacy/gpuppm_legacy.c
@@ -114,108 +54,6 @@ index f6bf930bd..3ab9ca8c1 100644
  		*floor_idx = GPUPPM_KEEP_IDX;
  		break;
  	case LIMIT_SRAMRC:
-@@ -368,31 +358,19 @@ static int __gpuppm_convert_limit_to_idx(enum gpufreq_target target, enum gpuppm
- 			*floor_idx = GPUPPM_RESET_IDX;
- 		break;
- 	case LIMIT_BATT_OC:
--		/* limit info: batt_oc_level */
--		*ceiling_idx = __gpufreq_get_batt_oc_idx(ceiling_info);
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_BATT_PERCENT:
--		/* limit info: batt_percent_level */
--		*ceiling_idx = __gpufreq_get_batt_percent_idx(ceiling_info);
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_LOW_BATT:
--		/* limit info: low_batt_level */
--		*ceiling_idx = __gpufreq_get_low_batt_idx(ceiling_info);
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_PBM:
--		/* limit info: power */
--		if (ceiling_info > 0) {
--			if (target == TARGET_STACK)
--				*ceiling_idx = __gpufreq_get_idx_by_pstack(
--					(unsigned int)ceiling_info);
--			else
--				*ceiling_idx = __gpufreq_get_idx_by_pgpu(
--					(unsigned int)ceiling_info);
--		} else
--			*ceiling_idx = GPUPPM_RESET_IDX;
-+		*ceiling_idx = GPUPPM_RESET_IDX;
- 		*floor_idx = GPUPPM_KEEP_IDX;
- 		break;
- 	case LIMIT_APIBOOST:
-diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c
-index 26f5744c6..ec09a6494 100644
---- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c
-+++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_battery_oc_throttling.c
-@@ -245,6 +245,8 @@ void exec_battery_oc_callback(enum BATTERY_OC_LEVEL_TAG battery_oc_level)
- {
- 	int i;
- 
-+	return;
-+
- 	if (g_battery_oc_stop == 1) {
- 		pr_info("[%s] g_battery_oc_stop=%d\n"
- 			, __func__, g_battery_oc_stop);
-diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c
-index 4a50c12cb..7e1d38497 100644
---- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c
-+++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/power_throttling/mtk_low_battery_throttling.c
-@@ -344,6 +344,8 @@ static int __used decide_and_throttle(enum LOW_BATTERY_USER_TAG user, unsigned i
- 	int temp_cur_stage = 0;
- 	unsigned int lbat_thl_lv = 0, lvsys_thl_lv = 0;
- 
-+	return 0;
-+
- 	if (!lbat_data) {
- 		pr_info("[%s] Failed to create lbat_data\n", __func__);
- 		return -ENODATA;
-diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c
-index 670672568..7f9cda2b4 100644
---- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c
-+++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_dlpt.c
-@@ -100,6 +100,7 @@ void mt_ppm_dlpt_set_limit_by_pbm(unsigned int limited_power)
- 		goto end;
- 	}
- 
-+	budget = 0;
- 	dlpt_policy.req.power_budget = budget;
- 	dlpt_policy.is_activated = (budget) ? true : false;
- 
-diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c
-index c23b37ba9..5b98948a3 100644
---- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c
-+++ b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_pwr_thro.c
-@@ -74,6 +74,7 @@ static void ppm_pwrthro_bat_per_protect(BATTERY_PERCENT_LEVEL level)
- 		break;
- 	}
- 
-+	limited_power = 0;
- 	pwrthro_policy.req.power_budget = limited_power;
- 	pwrthro_policy.is_activated = (limited_power) ? true : false;
- 	ppm_unlock(&pwrthro_policy.lock);
-@@ -112,6 +113,7 @@ static void ppm_pwrthro_bat_oc_protect(enum BATTERY_OC_LEVEL_TAG level, void *da
- 		break;
- 	}
- 
-+	limited_power = 0;
- 	pwrthro_policy.req.power_budget = limited_power;
- 	pwrthro_policy.is_activated = (limited_power) ? true : false;
- 	ppm_unlock(&pwrthro_policy.lock);
-@@ -152,6 +154,7 @@ void ppm_pwrthro_low_bat_protect(enum LOW_BATTERY_LEVEL_TAG level, void *data)
- 		break;
- 	}
- 
-+	limited_power = 0;
- 	pwrthro_policy.req.power_budget = limited_power;
- 	pwrthro_policy.is_activated = (limited_power) ? true : false;
- 	ppm_unlock(&pwrthro_policy.lock);
 diff --git a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_thermal.c b/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_thermal.c
 index 209f5968b..a9283194b 100644
 --- a/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ppm_v3/mtk_ppm_policy_thermal.c
@@ -224,7 +62,7 @@ index 209f5968b..a9283194b 100644
  
  void mt_ppm_cpu_thermal_protect(unsigned int limited_power)
  {
-+	goto end;
++	return;
 +
  	FUNC_ENTER(FUNC_LV_POLICY);
  
@@ -317,7 +155,7 @@ index 24510cfde..8c6d27de3 100644
  	int i;
  	int nCoolerId;		/* /< Backlight Cooler ID */
  
-+	return 0;
++	return;
 +
  	/* Get Cooler ID */
  	nCoolerId = *((int *)cdev->devdata);
@@ -431,7 +269,7 @@ diff --git a/kernel-6.6/kernel/module/main.c b/kernel-6.6/kernel/module/main.c
 index acd237bf6..9a8cdb6ad 100644
 --- a/kernel-6.6/kernel/module/main.c
 +++ b/kernel-6.6/kernel/module/main.c
-@@ -2486,6 +2486,92 @@ int __weak module_finalize(const Elf_Ehdr *hdr,
+@@ -2486,6 +2486,87 @@ int __weak module_finalize(const Elf_Ehdr *hdr,
  	return 0;
  }
  
@@ -442,6 +280,7 @@ index acd237bf6..9a8cdb6ad 100644
 +	unsigned int show;
 +};
 +
++/* Keep battery OC/LBAT/BP/PBM UVLO safety throttling active; patch thermal limiters only. */
 +static const struct sd_fn_patch sd_fn_patches[] = {
 +	{ "thermal_monitor", "apthermolmt_set_cpu_power_limit", 0 },
 +	{ "thermal_monitor", "apthermolmt_set_gpu_power_limit", 0 },
@@ -453,17 +292,7 @@ index acd237bf6..9a8cdb6ad 100644
 +	{ "thermal_monitor", "mtk_cl_backlight_set_cur_state", 0 },
 +	{ "thermal_monitor", "mtk_cl_cam_set_cur_state", 0 },
 +	{ "thermal_monitor", "mtk_cl_cam_urgent_set_cur_state", 0 },
-+	{ "thermal_monitor", "tscpu_read_temperature_info", 0 },
 +	{ "mtk_ppm_v3", "mt_ppm_cpu_thermal_protect", 0 },
-+	{ "mtk_ppm_v3", "ppm_pwrthro_low_bat_protect", 0 },
-+	{ "mtk_ppm_v3", "ppm_pwrthro_bat_oc_protect", 0 },
-+	{ "mtk_ppm_v3", "mt_ppm_dlpt_set_limit_by_pbm", 0 },
-+	{ "mtk_low_battery_throttling", "decide_and_throttle", 0 },
-+	{ "mtk_battery_oc_throttling", "exec_battery_oc_callback", 0 },
-+	{ "mtk_bp_thl", "soc_handler", 0 },
-+	{ "mtk_bp_thl", "exec_bp_thl_callback", 0 },
-+	{ "mtk_bp_thl", "exec_bp_thl_md_callback", 0 },
-+	{ "mtk_pbm", "register_pbm_gpu_notify", 0 },
 +	{ "sec_thermistor", "sec_therm_show_temperature", 1 },
 +};
 +
@@ -491,7 +320,7 @@ index acd237bf6..9a8cdb6ad 100644
 +
 +		for (j = 0; j < ARRAY_SIZE(sd_fn_patches); j++) {
 +			const struct sd_fn_patch *p = &sd_fn_patches[j];
-+			unsigned int n = p->show ? 4 : 2;
++			unsigned int n = p->show ? 5 : 2;
 +
 +			if (strcmp(mod->name, p->mod) || strcmp(name, p->func))
 +				continue;
@@ -501,13 +330,15 @@ index acd237bf6..9a8cdb6ad 100644
 +				break;
 +			insn = (u32 *)sym[i].st_value;
 +			if (p->show) {
-+				insn[0] = 0x52814608;
-+				insn[1] = 0x79000048;
-+				insn[2] = 0x52800040;
-+				insn[3] = 0xd65f03c0;
++				/* Write "0\n\0" into buf (x2) and return 2 */
++				insn[0] = 0x52814608; /* mov w8, #0x0a30 */
++				insn[1] = 0x79000048; /* strh w8, [x2] */
++				insn[2] = 0x3900085f; /* strb wzr, [x2, #2] */
++				insn[3] = 0x52800040; /* mov w0, #2 */
++				insn[4] = 0xd65f03c0; /* ret */
 +			} else {
-+				insn[0] = 0x52800000;
-+				insn[1] = 0xd65f03c0;
++				insn[0] = 0x52800000; /* mov w0, #0 */
++				insn[1] = 0xd65f03c0; /* ret */
 +			}
 +			done++;
 +			break;
@@ -524,7 +355,7 @@ index acd237bf6..9a8cdb6ad 100644
  static int post_relocation(struct module *mod, const struct load_info *info)
  {
  	/* Sort exception table now relocations are done. */
-@@ -2980,6 +3066,10 @@ static int load_module(struct load_info *info, const char __user *uargs,
+@@ -2980,6 +3061,10 @@ static int load_module(struct load_info *info, const char __user *uargs,
  	if (err < 0)
  		goto free_modinfo;
  

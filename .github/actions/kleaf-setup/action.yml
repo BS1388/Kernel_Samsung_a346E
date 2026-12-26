@@ -16,7 +16,7 @@ runs:
       uses: actions/cache@v6
       with:
         path: src/kernel/prebuilts/clang/host/linux-x86
-        key: clang-r510928-main-kernel-build-2024-v1
+        key: clang-r510928-main-kernel-build-2024-v2
 
     - name: Cache toolchains
       uses: actions/cache@v6
@@ -27,7 +27,7 @@ runs:
           src/kernel/prebuilts/jdk
           src/kernel/prebuilts/ndk-r26
           src/kernel/prebuilts/gcc
-        key: toolchains-main-kernel-build-2024-v1
+        key: toolchains-main-kernel-build-2024-v2
 
     - name: Cache repositories
       uses: actions/cache@v6
@@ -36,7 +36,7 @@ runs:
           src/external
           src/build/bazel_common_rules
           src/system/tools/mkbootimg
-        key: repositories-main-kernel-build-2024-v1
+        key: repositories-main-kernel-build-2024-v2
 
     - name: Install Clang r510928
       shell: bash
@@ -46,15 +46,19 @@ runs:
         branch=main-kernel-build-2024
         clang_dir=src/kernel/prebuilts/clang/host/linux-x86
         archive="$mirror/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/$branch"
-        if [ ! -f "$clang_dir/clang-r510928/bin/clang" ]; then
+        if [ ! -f "$clang_dir/clang-r510928/.complete" ] || [ ! -f "$clang_dir/clang-r510928/bin/clang" ]; then
+          rm -rf "$clang_dir/clang-r510928"
           mkdir -p "$clang_dir/clang-r510928"
           curl -fsSL --retry 5 --retry-delay 5 "$archive/clang-r510928.tar.gz" \
             | tar -xz -C "$clang_dir/clang-r510928"
+          touch "$clang_dir/clang-r510928/.complete"
         fi
-        if [ ! -f "$clang_dir/kleaf/BUILD.bazel" ]; then
+        if [ ! -f "$clang_dir/kleaf/.complete" ] || [ ! -f "$clang_dir/kleaf/BUILD.bazel" ]; then
+          rm -rf "$clang_dir/kleaf"
           mkdir -p "$clang_dir/kleaf"
           curl -fsSL --retry 5 --retry-delay 5 "$archive/kleaf.tar.gz" \
             | tar -xz -C "$clang_dir/kleaf"
+          touch "$clang_dir/kleaf/.complete"
         fi
 
     - name: Install toolchains
@@ -67,24 +71,28 @@ runs:
 
         fetch_archive() {
           local repo=$1 dest=$2
-          if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+          if [ -f "$dest/.complete" ]; then
             return
           fi
+          rm -rf "$dest"
           mkdir -p "$dest"
           curl -fsSL --retry 5 --retry-delay 5 \
             "$mirror/$repo/+archive/refs/heads/$branch.tar.gz" \
             | tar -xz -C "$dest"
+          touch "$dest/.complete"
         }
 
         fetch_tree() {
           local repo=$1 tree=$2 dest=$3
-          if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+          if [ -f "$dest/.complete" ]; then
             return
           fi
+          rm -rf "$dest"
           mkdir -p "$dest"
           curl -fsSL --retry 5 --retry-delay 5 \
             "$mirror/$repo/+archive/refs/heads/$branch/$tree.tar.gz" \
             | tar -xz -C "$dest"
+          touch "$dest/.complete"
         }
 
         fetch_archive platform/prebuilts/build-tools "$prebuilts/build-tools"
@@ -102,10 +110,11 @@ runs:
         fetch_tree "$gcc_repo" lib/gcc/x86_64-linux/4.8.3 \
           "$gcc_dir/lib/gcc/x86_64-linux/4.8.3"
         fetch_tree "$gcc_repo" sysroot "$gcc_dir/sysroot"
-        if [ ! -f "$gcc_dir/BUILD.bazel" ]; then
+        if [ ! -s "$gcc_dir/BUILD.bazel" ]; then
           curl -fsSL --retry 5 --retry-delay 5 \
             "$mirror/$gcc_repo/+/refs/heads/$branch/BUILD.bazel?format=TEXT" \
-            | base64 -d > "$gcc_dir/BUILD.bazel"
+            | base64 -d > "$gcc_dir/BUILD.bazel.tmp"
+          mv "$gcc_dir/BUILD.bazel.tmp" "$gcc_dir/BUILD.bazel"
         fi
 
     - name: Install repositories
@@ -117,13 +126,15 @@ runs:
 
         fetch_archive() {
           local repo=$1 dest=$2
-          if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+          if [ -f "$dest/.complete" ]; then
             return
           fi
+          rm -rf "$dest"
           mkdir -p "$dest"
           curl -fsSL --retry 5 --retry-delay 5 \
             "$mirror/$repo/+archive/refs/heads/$branch.tar.gz" \
             | tar -xz -C "$dest"
+          touch "$dest/.complete"
         }
 
         fetch_archive platform/build/bazel_common_rules src/build/bazel_common_rules

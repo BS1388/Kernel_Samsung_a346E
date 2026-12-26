@@ -27,7 +27,6 @@ env:
   KSU_VAR: ${{ inputs.ksu_variant || (github.event_name == 'push' && 'KSUN') || 'NO-ROOT' }}
   PERMISSIVE: ${{ inputs.permissive || 'false' }}
   CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
-  AK3_REPO: https://github.com/BS1388/AnyKernel3-a34x.git
 
 jobs:
   build:
@@ -51,6 +50,7 @@ jobs:
           export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
           export PROJECT=mgk_64_k66
           export MODE=user
+          export TARGET_BUILD_VARIANT=user
           bash kernel_device_modules-6.6/build.sh
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           tools/bazel --output_user_root="$OUT_DIR" \
@@ -70,6 +70,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
           bin=src/kernel/bazel-bin/kernel_device_modules-6.6
           dist=src/out/target/product/a34x/obj/KLEAF_OBJ/dist/kernel_device_modules-6.6
           dist_kernel="$dist/mgk_64_k66_kernel_aarch64.user"
@@ -91,14 +92,14 @@ jobs:
 
           (
             cd "$dist_kernel"
-            find . -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/kernel-modules"
+            find . -maxdepth 1 -type f -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/kernel-modules"
           )
           (
             cd "$bin/mgk_64_k66_modules.user"
-            find . -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/device-modules"
+            find . -maxdepth 1 -type f -name '*.ko' -print0 | tar --null -cf - -T - | tar -xf - -C "$work/artifacts/dist/device-modules"
           )
 
-          (cd "$stage/device-modules" && find . -name '*.ko' -printf '%f\n' | sort -u) > /tmp/device-modules.txt
+          (cd "$stage/device-modules" && find . -type f -name '*.ko' -printf '%f\n' | sort -u) > /tmp/device-modules.txt
           for f in "$dist/mgk_64_k66_customer_modules_install.user"/*.ko; do
             name=$(basename "$f")
             if ! grep -qxF "$name" /tmp/device-modules.txt; then
@@ -117,12 +118,14 @@ jobs:
           tar -czf artifacts/assets/device-modules.tar.gz -C "$stage/device-modules" .
           tar -czf artifacts/assets/vendor-modules.tar.gz -C "$stage/vendor-modules" .
 
-          kc=$(find "$stage/kernel-modules" -name '*.ko' | wc -l | tr -d ' ')
-          dc=$(find "$stage/device-modules" -name '*.ko' | wc -l | tr -d ' ')
-          vc=$(find "$stage/vendor-modules" -name '*.ko' | wc -l | tr -d ' ')
+          kc=$(find "$stage/kernel-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
+          dc=$(find "$stage/device-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
+          vc=$(find "$stage/vendor-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
           total=$((kc + dc + vc))
 
           tar -czf artifacts/dist.tar.gz -C "$stage" .
+
+          clang_ver="$(src/kernel/prebuilts/clang/host/linux-x86/clang-r510928/bin/clang --version | head -n1)"
 
           cat > release-notes.md <<EOF
           # SM-A346E kernel
@@ -134,7 +137,7 @@ jobs:
           - Device: SM-A346E
           - Project: mgk_64_k66
           - Mode: user
-          - Compiler: Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5)
+          - Compiler: $clang_ver
           - Workflow run: $RUN_URL
 
           ## Downloads

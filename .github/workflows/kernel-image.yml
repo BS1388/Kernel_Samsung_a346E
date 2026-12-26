@@ -49,6 +49,7 @@ jobs:
           export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
           export PROJECT=mgk_64_k66
           export MODE=user
+          export TARGET_BUILD_VARIANT=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
@@ -66,8 +67,7 @@ jobs:
           set -euo pipefail
           dir=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
           mkdir -p artifacts
-          tar -czf artifacts/kernel-image.tar.gz -C "$dir" Image.gz Image.lz4
-          tar -czf artifacts/dist.tar.gz -C "$dir" Image.gz Image.lz4
+          tar -czf artifacts/kernel-image.tar.gz -C "$dir" Image Image.gz Image.lz4
 
       - name: Upload
         uses: actions/upload-artifact@v7
@@ -88,9 +88,3 @@ jobs:
         with:
           name: AnyKernel3-A346E-${{ env.KSU_VAR }}
           path: AnyKernel3
-
-      - name: Upload dist
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: artifacts/dist.tar.gz

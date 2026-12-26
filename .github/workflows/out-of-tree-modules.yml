@@ -2,9 +2,28 @@ name: Out-of-tree modules
 
 on:
   workflow_dispatch:
+    inputs:
+      ksu_variant:
+        description: KernelSU variant
+        type: choice
+        options: [NO-ROOT, KSU, KSUN]
+        default: NO-ROOT
+      permissive:
+        description: SELinux permissive
+        type: boolean
+        default: false
+      custom_patches:
+        description: Apply patch/*.patch
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  KSU_VAR: ${{ inputs.ksu_variant || 'NO-ROOT' }}
+  PERMISSIVE: ${{ inputs.permissive || 'false' }}
+  CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
 
 jobs:
   out-of-tree:
@@ -27,6 +46,7 @@ jobs:
           export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
           export PROJECT=mgk_64_k66
           export MODE=user
+          export TARGET_BUILD_VARIANT=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \

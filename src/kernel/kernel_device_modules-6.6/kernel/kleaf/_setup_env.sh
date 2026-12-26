@@ -31,10 +31,10 @@ if [ -z ${OUT_DIR} ]
 then
   OUT_DIR=${ROOT_DIR}/out
 fi
-if ! [ "x${OUT_DIR}" = "x/*" ]
-then
-  OUT_DIR=$(readlink -f ${ROOT_DIR}/${OUT_DIR})
-fi
+case "${OUT_DIR}" in
+  /*) ;;
+  *) OUT_DIR=$(readlink -f "${ROOT_DIR}/${OUT_DIR}") ;;
+esac
 
 if [ "x${DEBUG}" == "x1" ]
 then
@@ -54,6 +54,7 @@ export PATH="${ROOT_DIR}/prebuilts/jdk/jdk11/linux-x86/bin:${PATH}"
 export BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 export DEFCONFIG_OVERLAYS="${DEFCONFIG_OVERLAYS}"
 export KERNEL_VERSION=${KERNEL_VERSION}
+export TARGET_BUILD_VARIANT="${TARGET_BUILD_VARIANT:-${MODE}}"
 
 KLEAF_GKI_CHECKER_COMMANDS=("python3 ${DEVICE_MODULES_DIR}/scripts/gki_checker.py -k ${KERNEL_VERSION} \
           -g ${ROOT_DIR}/../vendor/aosp_gki/${KERNEL_VERSION}/aarch64/vmlinux-userdebug \

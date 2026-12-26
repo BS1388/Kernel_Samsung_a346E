@@ -7,9 +7,27 @@ on:
         description: Release tag
         required: false
         default: ''
+      ksu_variant:
+        description: KernelSU variant
+        type: choice
+        options: [NO-ROOT, KSU, KSUN]
+        default: NO-ROOT
+      permissive:
+        description: SELinux permissive
+        type: boolean
+        default: false
+      custom_patches:
+        description: Apply patch/*.patch
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+env:
+  KSU_VAR: ${{ inputs.ksu_variant || 'NO-ROOT' }}
+  PERMISSIVE: ${{ inputs.permissive || 'false' }}
+  CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
 
 jobs:
   vendor-modules:
@@ -32,6 +50,7 @@ jobs:
           export DEFCONFIG_OVERLAYS="mt6877_overlay.config mt6877_teegris_5_overlay.config disable_module_sig.config"
           export PROJECT=mgk_64_k66
           export MODE=user
+          export TARGET_BUILD_VARIANT=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
           bazel="tools/bazel --output_user_root=$OUT_DIR --output_base=$OUT_DIR/bazel/output_user_root/output_base"
           $bazel build --config=stamp \
@@ -47,11 +66,12 @@ jobs:
             | sed 's|.*/||' | grep '\.ko$' | sort -u > /tmp/device-modules.txt
 
       - name: Verify AutoFDO
-        run: bash ci/verify-fdo.sh
+        run: bash ci/verify-fdo.sh src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image
 
       - name: Package
         run: |
           set -euo pipefail
+          shopt -s nullglob
           src=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_customer_modules_install.user
           mkdir -p artifacts/vendor-modules artifacts/modules
           for f in "$src"/*.ko; do
@@ -61,13 +81,13 @@ jobs:
               cp "$f" "artifacts/modules/vendor-$name"
             fi
           done
-          tar -czf artifacts/dist.tar.gz -C artifacts/vendor-modules .
+          tar -czf artifacts/vendor-modules.tar.gz -C artifacts/vendor-modules .
 
       - name: Upload dist
         uses: actions/upload-artifact@v7
         with:
-          name: dist
-          path: artifacts/dist.tar.gz
+          name: vendor-modules
+          path: artifacts/vendor-modules.tar.gz
 
       - name: Release
         if: inputs.release_tag != ''
@@ -76,8 +96,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
           tag="${{ inputs.release_tag }}"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --title "$tag" --notes "A346E kernel build"
           fi
-          gh release upload "$tag" artifacts/modules/*.ko artifacts/dist.tar.gz --clobber
+          gh release upload "$tag" artifacts/modules/*.ko artifacts/vendor-modules.tar.gz --clobber
