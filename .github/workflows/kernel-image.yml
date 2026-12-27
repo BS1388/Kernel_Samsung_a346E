@@ -16,6 +16,10 @@ on:
         description: Apply patch/*.patch
         type: boolean
         default: false
+      include_vendor_dlkm:
+        description: Build vendor_dlkm.img (device + vendor modules) into AnyKernel3
+        type: boolean
+        default: true
   push:
     branches: [A346E, restructure]
 
@@ -26,6 +30,7 @@ env:
   KSU_VAR: ${{ inputs.ksu_variant || (github.event_name == 'push' && 'KSUN') || 'NO-ROOT' }}
   PERMISSIVE: ${{ inputs.permissive || 'false' }}
   CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
+  INCLUDE_VENDOR_DLKM: ${{ github.event_name == 'push' && 'true' || (inputs.include_vendor_dlkm && 'true' || 'false') }}
   AK3_REPO: https://github.com/BS1388/AnyKernel3-a34x.git
 
 jobs:
@@ -51,16 +56,28 @@ jobs:
           export MODE=user
           export TARGET_BUILD_VARIANT=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
+          targets="//kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user"
+          if [ "$INCLUDE_VENDOR_DLKM" = true ]; then
+            targets="$targets //kernel_device_modules-6.6:mgk_64_k66_customer_modules_install.user"
+          fi
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
             build --config=stamp \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
-            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user
+            $targets
 
       - name: Verify AutoFDO
         run: bash ci/verify-fdo.sh src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image
+
+      - name: Build vendor_dlkm.img
+        if: env.INCLUDE_VENDOR_DLKM == 'true'
+        run: |
+          bash ci/build-vendor-dlkm.sh \
+            src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user \
+            src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_customer_modules_install.user \
+            artifacts/vendor_dlkm.img
 
       - name: Package
         run: |
@@ -75,13 +92,23 @@ jobs:
           name: kernel-image
           path: artifacts/kernel-image.tar.gz
 
+      - name: Upload vendor_dlkm.img
+        if: env.INCLUDE_VENDOR_DLKM == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: vendor-dlkm
+          path: artifacts/vendor_dlkm.img
+
       - name: Package AnyKernel3
         run: |
           set -euo pipefail
-          git clone --depth 1 "$AK3_REPO" AnyKernel3
-          test -f AnyKernel3/anykernel.sh
-          cp src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image AnyKernel3/
-          rm -rf AnyKernel3/.git AnyKernel3/.github
+          dlkm=""
+          if [ "$INCLUDE_VENDOR_DLKM" = true ]; then
+            dlkm="artifacts/vendor_dlkm.img"
+          fi
+          bash ci/package-anykernel.sh "$AK3_REPO" \
+            src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image \
+            AnyKernel3 "$dlkm"
 
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v7

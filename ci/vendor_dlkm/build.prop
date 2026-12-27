@@ -1,0 +1,13 @@
+####################################
+# from generate-common-build-props
+# These properties identify this partition image.
+####################################
+ro.product.vendor_dlkm.brand=samsung
+ro.product.vendor_dlkm.device=a34x
+ro.product.vendor_dlkm.manufacturer=samsung
+ro.product.vendor_dlkm.model=SM-A346E
+ro.product.vendor_dlkm.name=a34xdxx
+ro.vendor_dlkm.build.fingerprint=samsung/a34xdxx/a34x:15/AP3A.240905.015.A2/A346EXXSADYG1:user/release-keys
+ro.vendor_dlkm.build.tags=release-keys
+ro.vendor_dlkm.build.type=user
+# end of file

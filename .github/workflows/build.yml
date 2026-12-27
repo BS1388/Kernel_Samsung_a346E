@@ -27,6 +27,7 @@ env:
   KSU_VAR: ${{ inputs.ksu_variant || (github.event_name == 'push' && 'KSUN') || 'NO-ROOT' }}
   PERMISSIVE: ${{ inputs.permissive || 'false' }}
   CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
+  AK3_REPO: https://github.com/BS1388/AnyKernel3-a34x.git
 
 jobs:
   build:
@@ -118,6 +119,13 @@ jobs:
           tar -czf artifacts/assets/device-modules.tar.gz -C "$stage/device-modules" .
           tar -czf artifacts/assets/vendor-modules.tar.gz -C "$stage/vendor-modules" .
 
+          bash ci/build-vendor-dlkm.sh "$dist_kernel" \
+            "$dist/mgk_64_k66_customer_modules_install.user" \
+            artifacts/assets/vendor_dlkm.img
+          bash ci/package-anykernel.sh "$AK3_REPO" "$dist_kernel/Image" \
+            artifacts/AnyKernel3 artifacts/assets/vendor_dlkm.img
+          (cd artifacts/AnyKernel3 && zip -r9 "$work/artifacts/assets/AnyKernel3-A346E-${KSU_VAR}.zip" .)
+
           kc=$(find "$stage/kernel-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
           dc=$(find "$stage/device-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
           vc=$(find "$stage/vendor-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
@@ -142,6 +150,8 @@ jobs:
 
           ## Downloads
 
+          - AnyKernel3-A346E-${KSU_VAR}.zip - flashable AnyKernel3 package (Image + vendor_dlkm.img)
+          - vendor_dlkm.img - EROFS vendor_dlkm partition image
           - kernel-image.tar.gz - Image, Image.gz, Image.lz4
           - vmlinux.tar.gz - vmlinux
           - system-map.tar.gz - System.map
@@ -177,4 +187,4 @@ jobs:
           else
             gh release create "$tag" --title "$title" --notes-file release-notes.md
           fi
-          gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.tar.gz --clobber
+          gh release upload "$tag" artifacts/dist.tar.gz artifacts/assets/*.tar.gz artifacts/assets/*.img artifacts/assets/*.zip --clobber
