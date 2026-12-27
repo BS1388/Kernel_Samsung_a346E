@@ -3,11 +3,6 @@ name: Build A346E Kernel
 on:
   workflow_dispatch:
     inputs:
-      build_mode:
-        description: Build mode (kernel-and-dlkm = Image + vendor_dlkm.img + AnyKernel3, kernel-only = Image + AnyKernel3, full = everything + headers/dist)
-        type: choice
-        options: [kernel-and-dlkm, kernel-only, full]
-        default: kernel-and-dlkm
       ksu_variant:
         description: KernelSU variant
         type: choice
@@ -40,7 +35,6 @@ permissions:
   contents: write
 
 env:
-  BUILD_MODE: ${{ inputs.build_mode || 'kernel-and-dlkm' }}
   KSU_VAR: ${{ inputs.ksu_variant || (github.event_name == 'push' && 'KSUN') || 'NO-ROOT' }}
   PERMISSIVE: ${{ inputs.permissive || 'false' }}
   CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
@@ -221,53 +215,22 @@ jobs:
           export TARGET_BUILD_VARIANT=user
           . kernel_device_modules-6.6/kernel/kleaf/_setup_env.sh
 
-          targets=(//kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user)
-          case "$BUILD_MODE" in
-            kernel-only)
-              ;;
-            kernel-and-dlkm)
-              targets+=(//kernel_device_modules-6.6:mgk_64_k66_customer_modules_install.user)
-              ;;
-            full)
-              targets+=(
-                //kernel_device_modules-6.6:mgk_64_k66_modules.user
-                //kernel_device_modules-6.6:mgk_64_k66_customer_modules_install.user
-                //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_headers
-                //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user_uapi_headers
-              )
-              ;;
-            *)
-              echo "error: unknown BUILD_MODE: $BUILD_MODE" >&2
-              exit 1
-              ;;
-          esac
-
           tools/bazel --output_user_root="$OUT_DIR" \
             --output_base="$OUT_DIR/bazel/output_user_root/output_base" \
             build --config=stamp \
             --repo_manifest="$ROOT_DIR/$DEVICE_MODULES_DIR/fake_manifest.xml" \
             --experimental_writable_outputs --noenable_bzlmod \
             --//build/bazel_mgk_rules:kernel_version=6.6 \
-            "${targets[@]}"
+            //kernel_device_modules-6.6:mgk_64_k66_kernel_aarch64.user
 
       - name: Verify AutoFDO & ThinLTO
         run: bash ci/verify-fdo.sh src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image
-
-      - name: Build vendor_dlkm.img
-        if: env.BUILD_MODE != 'kernel-only'
-        run: |
-          mkdir -p artifacts/assets
-          bash ci/build-vendor-dlkm.sh \
-            src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user \
-            src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_customer_modules_install.user \
-            artifacts/assets/vendor_dlkm.img
 
       - name: Package
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
           work="$PWD"
           bin=src/kernel/bazel-bin/kernel_device_modules-6.6
           kbin="$bin/mgk_64_k66_kernel_aarch64.user"
@@ -275,88 +238,8 @@ jobs:
 
           tar -czf artifacts/assets/kernel-image.tar.gz -C "$kbin" Image Image.gz Image.lz4
 
-          dlkm=""
-          if [ "$BUILD_MODE" != kernel-only ]; then
-            dlkm="artifacts/assets/vendor_dlkm.img"
-          fi
-          bash ci/package-anykernel.sh "$AK3_REPO" "$kbin/Image" AnyKernel3 "$dlkm"
+          bash ci/package-anykernel.sh "$AK3_REPO" "$kbin/Image" AnyKernel3
           (cd AnyKernel3 && zip -r9 "$work/artifacts/assets/AnyKernel3-A346E-${KSU_VAR}.zip" .)
-
-          downloads="- AnyKernel3-A346E-${KSU_VAR}.zip - flashable AnyKernel3 package"
-          if [ -n "$dlkm" ]; then
-            downloads="$downloads (Image + vendor_dlkm.img)
-          - vendor_dlkm.img - EROFS vendor_dlkm partition image"
-          fi
-          downloads="$downloads
-          - kernel-image.tar.gz - Image, Image.gz, Image.lz4"
-          extra_contents=""
-
-          if [ "$BUILD_MODE" = full ]; then
-            stage=artifacts/dist
-            mkdir -p "$stage/kernel" "$stage/kernel-headers" "$stage/out-of-tree" \
-              "$stage/kernel-modules" "$stage/device-modules" "$stage/vendor-modules" \
-              artifacts/stage-symvers
-
-            cp -L "$kbin/Image" "$kbin/Image.gz" "$kbin/Image.lz4" \
-              "$kbin/System.map" "$kbin/modules.builtin" \
-              "$kbin/modules.builtin.modinfo" "$kbin/vmlinux" \
-              "$kbin/vmlinux.symvers" "$stage/kernel/"
-            cp -L "$bin/mgk_64_k66_kernel_aarch64.user_headers/kernel-headers.tar.gz" \
-              "$bin/mgk_64_k66_kernel_aarch64.user_uapi_headers/kernel-uapi-headers.tar.gz" \
-              "$stage/kernel-headers/"
-            cp -L "$kbin/Module.symvers" "$kbin/System.map" "$stage/out-of-tree/"
-
-            while IFS= read -r -d '' f; do
-              cp -L "$f" "$stage/kernel-modules/$(basename "$f")"
-            done < <(find "$kbin" \( -type f -o -type l \) -name '*.ko' -print0)
-
-            while IFS= read -r -d '' f; do
-              cp -L "$f" "$stage/device-modules/$(basename "$f")"
-            done < <(find "$bin/mgk_64_k66_modules.user" -maxdepth 1 \( -type f -o -type l \) -name '*.ko' -print0)
-
-            (cd "$stage/device-modules" && find . -maxdepth 1 -type f -name '*.ko' -printf '%f\n' | sort -u) > /tmp/device-modules.txt
-            while IFS= read -r -d '' f; do
-              name="$(basename "$f")"
-              if ! grep -qxF "$name" /tmp/device-modules.txt; then
-                cp -L "$f" "$stage/vendor-modules/$name"
-              fi
-            done < <(find "$bin/mgk_64_k66_customer_modules_install.user" -maxdepth 1 \( -type f -o -type l \) -name '*.ko' -print0)
-
-            tar -czf artifacts/assets/vmlinux.tar.gz -C "$stage/kernel" vmlinux
-            tar -czf artifacts/assets/system-map.tar.gz -C "$stage/kernel" System.map
-            cp "$stage/out-of-tree/Module.symvers" "$stage/kernel/vmlinux.symvers" artifacts/stage-symvers/
-            tar -czf artifacts/assets/symvers.tar.gz -C artifacts/stage-symvers Module.symvers vmlinux.symvers
-            cp "$stage/kernel-headers/kernel-headers.tar.gz" artifacts/assets/kernel-headers.tar.gz
-            cp "$stage/kernel-headers/kernel-uapi-headers.tar.gz" artifacts/assets/kernel-uapi-headers.tar.gz
-            tar -czf artifacts/assets/kernel-modules.tar.gz -C "$stage/kernel-modules" .
-            tar -czf artifacts/assets/device-modules.tar.gz -C "$stage/device-modules" .
-            tar -czf artifacts/assets/vendor-modules.tar.gz -C "$stage/vendor-modules" .
-            tar -czf artifacts/assets/dist.tar.gz -C "$stage" .
-
-            kc=$(find "$stage/kernel-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
-            dc=$(find "$stage/device-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
-            vc=$(find "$stage/vendor-modules" -type f -name '*.ko' | wc -l | tr -d ' ')
-            total=$((kc + dc + vc))
-
-            downloads="$downloads
-          - vmlinux.tar.gz - vmlinux
-          - system-map.tar.gz - System.map
-          - symvers.tar.gz - Module.symvers, vmlinux.symvers
-          - kernel-headers.tar.gz - kernel headers
-          - kernel-uapi-headers.tar.gz - UAPI headers
-          - kernel-modules.tar.gz - $kc kernel modules
-          - device-modules.tar.gz - $dc device modules
-          - vendor-modules.tar.gz - $vc vendor modules
-          - dist.tar.gz - complete build output"
-
-            extra_contents="
-          ## Contents
-
-          - Kernel modules: $kc
-          - Device modules: $dc
-          - Vendor modules: $vc
-          - Total modules: $total"
-          fi
 
           clang_ver="$(src/kernel/prebuilts/clang/host/linux-x86/clang-r510928/bin/clang --version | head -n1)"
           kver="$(make -s -C src/kernel-6.6 kernelversion)"
@@ -364,20 +247,20 @@ jobs:
           cat > release-notes.md <<EOF
           # SM-A346E kernel
 
-          Samsung Galaxy A34 5G, Linux $kver. Mode: $BUILD_MODE, KernelSU: $KSU_VAR, permissive: $PERMISSIVE, extra patches: $CUSTOM_PATCH.
+          Samsung Galaxy A34 5G, Linux $kver. KernelSU: $KSU_VAR, permissive: $PERMISSIVE, extra patches: $CUSTOM_PATCH.
 
           ## Build
 
           - Device: SM-A346E
           - Project: mgk_64_k66
-          - Mode: user ($BUILD_MODE)
+          - Mode: user
           - Compiler: $clang_ver
           - Workflow run: $RUN_URL
 
           ## Downloads
 
-          $downloads
-          $extra_contents
+          - AnyKernel3-A346E-${KSU_VAR}.zip - flashable AnyKernel3 package (Image only)
+          - kernel-image.tar.gz - Image, Image.gz, Image.lz4
           EOF
 
       - name: Upload AnyKernel3
@@ -391,20 +274,6 @@ jobs:
         with:
           name: kernel-image
           path: artifacts/assets/kernel-image.tar.gz
-
-      - name: Upload vendor_dlkm.img
-        if: env.BUILD_MODE != 'kernel-only'
-        uses: actions/upload-artifact@v7
-        with:
-          name: vendor-dlkm
-          path: artifacts/assets/vendor_dlkm.img
-
-      - name: Upload full dist
-        if: env.BUILD_MODE == 'full'
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: artifacts/assets/dist.tar.gz
 
       - name: Publish Release
         if: env.RELEASE_TAG != ''
