@@ -10,7 +10,7 @@ patch/kernel-6.6/
 ├── 0001-modules-check-dedup-sec_thermistor.patch
 ├── 0002-restore-loop_h-for-zram_ext.patch
 ├── 0003-samsung-kdp-cred-compat-symbols.patch  <- the Bluetooth fix
-├── 0004-coresight-etm4x-disable-autofdo.patch
+├── 0004-coresight-etm4x-use-is-constexpr.patch
 └── 0005-GKI-below-fix_sysvipc_kabi.patch
 ```
 
@@ -100,12 +100,13 @@ only exports the vanilla behaviour under those names, plus `kdp_get_usecount`,
 `kdp_enable = false`. The whole block is wrapped in `#ifndef CONFIG_KDP_CRED`,
 so a real KDP tree is unaffected.
 
-### `0004-coresight-etm4x-disable-autofdo.patch`
-`drivers/hwtracing/coresight/Makefile`
+### `0004-coresight-etm4x-use-is-constexpr.patch`
+`drivers/hwtracing/coresight/coresight-etm4x.h`
 
-Disables AutoFDO instrumentation only for `coresight-etm4x-{core,sysfs,cfg}.o`
-to avoid Clang 18 AutoFDO ICE on `etm4x` while keeping the `coresight_etm4x`
-module built and enabled.
+Changes `write_etm4x_sysreg_offset()` from `__builtin_constant_p((offset))` to
+`__is_constexpr((offset))` (matching `read_etm4x_sysreg_offset()`), fixing Clang
+AutoFDO + ThinLTO `expected constant expression` errors on `TRCSEQEVRn(i)` while
+keeping `coresight-etm4x` enabled with AutoFDO and ThinLTO.
 
 ### `0005-GKI-below-fix_sysvipc_kabi.patch`
 Preserves SysV IPC KABI compatibility under GKI.
