@@ -302,14 +302,12 @@ static void sec_dump_one_task_info(struct task_struct *tsk, bool is_main)
 		is_main ? '*' : ' ', tsk->comm, symname);
 
 	if (tsk->on_cpu && tsk->on_rq && task_thread_info(tsk)->cpu != smp_processor_id())
-		goto out;
+		return;
 
 	if (tsk->__state == TASK_RUNNING || tsk->__state == TASK_WAKING ||
 			task_contributes_to_load(tsk)) {
 		dump_backtrace(NULL, tsk, KERN_DEFAULT);
 	}
-out:
-	put_task_stack(tsk);
 }
 
 static inline struct task_struct *get_next_thread(struct task_struct *tsk)

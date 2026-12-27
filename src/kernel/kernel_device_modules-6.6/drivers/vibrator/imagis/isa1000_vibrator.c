@@ -235,7 +235,7 @@ static int isa1000_get_step_size(struct device *dev, int *step_size)
 
 	isa_info("step_size=%d", pdata->steps);
 
-	if (pdata->steps == 0)
+	if (pdata->steps <= 0)
 		return -ENODATA;
 
 	*step_size = pdata->steps;
@@ -249,7 +249,7 @@ static int isa1000_get_intensities(struct device *dev, int *buf)
 	struct isa1000_pdata *pdata = ddata->pdata;
 	int i;
 
-	if (pdata->intensities[1] == 0)
+	if (!pdata->intensities || pdata->steps < 2 || pdata->intensities[1] == 0)
 		return -ENODATA;
 
 	for (i = 0; i < pdata->steps; i++)
@@ -264,6 +264,9 @@ static int isa1000_set_intensities(struct device *dev, int *buf)
 	struct isa1000_pdata *pdata = ddata->pdata;
 	int i;
 
+	if (!pdata->intensities || pdata->steps <= 0)
+		return -ENODATA;
+
 	for (i = 0; i < pdata->steps; i++)
 		pdata->intensities[i] = buf[i];
 
@@ -276,7 +279,7 @@ static int isa1000_get_haptic_intensities(struct device *dev, int *buf)
 	struct isa1000_pdata *pdata = ddata->pdata;
 	int i;
 
-	if (pdata->haptic_intensities[1] == 0)
+	if (!pdata->haptic_intensities || pdata->steps < 2 || pdata->haptic_intensities[1] == 0)
 		return -ENODATA;
 
 	for (i = 0; i < pdata->steps; i++)
@@ -290,6 +293,9 @@ static int isa1000_set_haptic_intensities(struct device *dev, int *buf)
 	struct isa1000_ddata *ddata = dev_get_drvdata(dev);
 	struct isa1000_pdata *pdata = ddata->pdata;
 	int i;
+
+	if (!pdata->haptic_intensities || pdata->steps <= 0)
+		return -ENODATA;
 
 	for (i = 0; i < pdata->steps; i++)
 		pdata->haptic_intensities[i] = buf[i];
@@ -317,7 +323,8 @@ static const struct sec_vibrator_ops isa1000_vib_ops = {
 };
 
 #if IS_ENABLED(CONFIG_SEC_VIBRATOR)
-static int of_sec_vibrator_dt(struct isa1000_pdata *pdata, struct device_node *np)
+static int of_sec_vibrator_dt(struct device *dev, struct isa1000_pdata *pdata,
+			      struct device_node *np)
 {
 	int ret = 0;
 	int i;
@@ -329,20 +336,21 @@ static int of_sec_vibrator_dt(struct isa1000_pdata *pdata, struct device_node *n
 
 	/* number of steps */
 	ret = of_property_read_u32(np, "samsung,steps", &val);
-	if (ret) {
-		isa_err("out of range(%d)", val);
+	if (ret || val < 2 || val > INT_MAX) {
+		isa_err("out of range(%u)", val);
 		return -EINVAL;
 	}
 	pdata->steps = (int)val;
 
 	/* allocate memory for intensities */
-	pdata->intensities = kmalloc_array(pdata->steps, sizeof(int), GFP_KERNEL);
+	pdata->intensities = devm_kmalloc_array(dev, pdata->steps, sizeof(int), GFP_KERNEL);
 	if (!pdata->intensities)
 		return -ENOMEM;
 	intensities = pdata->intensities;
 
 	/* intensities */
-	ret = of_property_read_u32_array(np, "samsung,intensities", intensities, pdata->steps);
+	ret = of_property_read_u32_array(np, "samsung,intensities",
+					 (u32 *)intensities, pdata->steps);
 	if (ret) {
 		isa_err("intensities are not specified");
 		ret = -EINVAL;
@@ -355,11 +363,11 @@ static int of_sec_vibrator_dt(struct isa1000_pdata *pdata, struct device_node *n
 			ret = -EINVAL;
 			goto err_getting_int;
 		}
-		}
+	}
 	intensities = NULL;
 
 	/* allocate memory for haptic_intensities */
-	pdata->haptic_intensities = kmalloc_array(pdata->steps, sizeof(int), GFP_KERNEL);
+	pdata->haptic_intensities = devm_kmalloc_array(dev, pdata->steps, sizeof(int), GFP_KERNEL);
 	if (!pdata->haptic_intensities) {
 		ret = -ENOMEM;
 		goto err_alloc_haptic;
@@ -367,7 +375,8 @@ static int of_sec_vibrator_dt(struct isa1000_pdata *pdata, struct device_node *n
 	intensities = pdata->haptic_intensities;
 
 	/* haptic intensities */
-	ret = of_property_read_u32_array(np, "samsung,haptic_intensities", intensities, pdata->steps);
+	ret = of_property_read_u32_array(np, "samsung,haptic_intensities",
+					 (u32 *)intensities, pdata->steps);
 	if (ret) {
 		isa_err("haptic_intensities are not specified");
 		ret = -EINVAL;
@@ -387,11 +396,11 @@ static int of_sec_vibrator_dt(struct isa1000_pdata *pdata, struct device_node *n
 	return ret;
 
 err_haptic:
-	kfree(pdata->haptic_intensities);
+	devm_kfree(dev, pdata->haptic_intensities);
 err_alloc_haptic:
 	pdata->haptic_intensities = NULL;
 err_getting_int:
-	kfree(pdata->intensities);
+	devm_kfree(dev, pdata->intensities);
 	pdata->intensities = NULL;
 	pdata->steps = 0;
 
@@ -502,7 +511,7 @@ static struct isa1000_pdata *isa1000_get_devtree_pdata(struct device *dev)
 		isa_err("motor_type is undefined");
 
 #if IS_ENABLED(CONFIG_SEC_VIBRATOR)
-	ret = of_sec_vibrator_dt(pdata, node);
+	ret = of_sec_vibrator_dt(dev, pdata, node);
 	if (ret < 0)
 		isa_err("sec_vibrator dt read fail : %d", ret);
 #endif

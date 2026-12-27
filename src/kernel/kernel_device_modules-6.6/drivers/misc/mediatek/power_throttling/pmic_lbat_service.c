@@ -688,6 +688,7 @@ struct lbat_user *lbat_user_register_ext(const char *name, unsigned int *thd_vol
 		ret = -ENOMEM;
 		goto out;
 	}
+	INIT_LIST_HEAD(&user->thd_list);
 	strscpy(user->name, name, USER_NAME_MAXLEN - 1);
 	if (thd_volt_size == 0 ||
 	    thd_volt_arr[0] >= THD_VOLT_MAX || thd_volt_arr[thd_volt_size - 1] <= THD_VOLT_MIN) {
@@ -697,7 +698,6 @@ struct lbat_user *lbat_user_register_ext(const char *name, unsigned int *thd_vol
 		ret = -EINVAL;
 		goto out;
 	}
-	INIT_LIST_HEAD(&user->thd_list);
 	for (i = 0; i < thd_volt_size; i++) {
 		thd = lbat_thd_init(thd_volt_arr[i], user);
 		if (!thd) {

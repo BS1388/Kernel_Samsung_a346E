@@ -194,7 +194,7 @@ struct isa1000_pdata {
 	int freq_nums;
 	u32 *freq_array;
 
-#if defined(CONFIG_SEC_VIBRATOR)
+#if IS_ENABLED(CONFIG_SEC_VIBRATOR)
 	bool calibration;
 	int steps;
 	int *intensities;

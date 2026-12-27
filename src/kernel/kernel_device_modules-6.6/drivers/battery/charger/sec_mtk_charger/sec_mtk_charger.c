@@ -1384,7 +1384,7 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	} else {
 		chr_err("*** Error : can't find primary charger, deferring ***\n");
 		ret = -EPROBE_DEFER;
-		goto err_parse_gpio;
+		goto err_free_gpio;
 	}
 
 	if (charger->pdata->charger_name == NULL)
@@ -1413,7 +1413,7 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	if (!charger->wqueue) {
 		dev_err(charger->dev, "%s: fail to create workqueue\n", __func__);
 		ret = -ENOMEM;
-		goto err_parse_gpio;
+		goto err_free_gpio;
 	}
 
 	INIT_DELAYED_WORK(&charger->aicl_work, mtk_charger_aicl_work);
@@ -1517,6 +1517,8 @@ err_power_supply_register_otg:
 	power_supply_unregister(charger->psy_chg);
 err_power_supply_register:
 	destroy_workqueue(charger->wqueue);
+err_free_gpio:
+	gpio_free(charger->pdata->gpio_chgenb);
 err_parse_gpio:
 err_parse_dt:
 err_parse_dt_nomem:
