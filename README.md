@@ -16,28 +16,17 @@ Custom kernel source for the **Samsung Galaxy A34 5G** (SM-A346E, MediaTek MT687
 
 ## Build with GitHub Actions
 
-Open the **Actions** tab, pick a workflow and press **Run workflow**.
-
-| workflow | result |
-|---|---|
-| Kernel image | flashable AnyKernel3 package and dist files |
-| Build | GitHub release with `dist.tar.gz` and kernel headers |
-| Kernel modules | in-tree `.ko` modules |
-| Device modules | MediaTek device modules |
-| Vendor modules | vendor modules |
-| Out-of-tree modules | kernel and UAPI headers for external modules |
-
-**Kernel image** and **Build** accept these inputs:
+Open the **Actions** tab, pick **Build A346E Kernel** (`.github/workflows/build.yml`), and press **Run workflow**.
 
 | input | values | default |
 |---|---|---|
-| `ksu_variant` | `NO-ROOT`, `KSU` (KernelSU), `KSUN` (KernelSU-Next) | `NO-ROOT` |
+| `build_mode` | `kernel-and-dlkm` (`Image` + `vendor_dlkm.img` + AnyKernel3), `kernel-only` (`Image` + AnyKernel3), `full` (everything + headers + `dist.tar.gz`) | `kernel-and-dlkm` |
+| `ksu_variant` | `KSUN` (KernelSU-Next), `KSU` (KernelSU), `NO-ROOT` | `KSUN` |
 | `permissive` | SELinux permissive | off |
 | `custom_patches` | apply every `patch/*.patch` | off |
+| `release_tag` | optional GitHub Release tag (empty = upload Artifacts only) | `''` |
 
-**Build** also asks for a release `tag`. **Kernel modules**, **Device modules** and **Vendor modules** publish a release only if you fill in `release_tag`.
-
-A push to `A346E` or `restructure` runs **Kernel image** with `KSUN`.
+A push to `A346E` automatically runs **Build A346E Kernel** with `kernel-and-dlkm` and `KSUN`.
 
 > [!WARNING]
 > `custom_patches` currently applies `patch/0001-Thermal.patch`. It removes thermal throttling, makes most temperature sensors read 0 and disables the battery over-current and low-battery protections. The phone can overheat, shut down suddenly or damage its battery. Leave it off unless you accept that risk.
@@ -80,7 +69,7 @@ git checkout -- src && git clean -ffd src
 | `patch/*.patch` | optional patches |
 | `ci/` | source preparation and AutoFDO checks |
 | `build.py`, `buildlib/`, `shims/` | host Clang build |
-| `.github/` | workflows and the Kleaf setup action |
+| `.github/workflows/build.yml` | unified GitHub Actions workflow |
 
 ## Flashing
 
