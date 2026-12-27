@@ -23,6 +23,7 @@ on:
         default: false
       release_tag:
         description: Optional GitHub Release tag (leave empty to upload Artifacts only)
+        type: string
         required: false
         default: ''
   push:
@@ -48,7 +49,7 @@ env:
 
 jobs:
   build:
-    name: Build (${{ env.BUILD_MODE }} / ${{ env.KSU_VAR }})
+    name: Build A346E Kernel
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
