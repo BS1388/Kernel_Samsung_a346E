@@ -3,6 +3,10 @@ name: Build A346E Kernel
 on:
   workflow_dispatch:
     inputs:
+      build_all:
+        description: Build ALL 12 variants (ignores the 3 options below)
+        type: boolean
+        default: false
       ksu_variant:
         description: KernelSU variant
         type: choice
@@ -28,24 +32,60 @@ on:
       - 'docs/**'
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   contents: write
 
 env:
-  KSU_VAR: ${{ inputs.ksu_variant || (github.event_name == 'push' && 'KSUN') || 'NO-ROOT' }}
-  PERMISSIVE: ${{ inputs.permissive || 'false' }}
-  CUSTOM_PATCH: ${{ inputs.custom_patches || 'false' }}
   RELEASE_TAG: ${{ inputs.release_tag || '' }}
   AK3_REPO: https://github.com/BS1388/AnyKernel3-a34x.git
 
 jobs:
+  setup:
+    name: Prepare build list
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Make matrix
+        id: matrix
+        env:
+          ALL: ${{ inputs.build_all || 'false' }}
+          KSU_IN: ${{ inputs.ksu_variant || 'KSUN' }}
+          PERM_IN: ${{ inputs.permissive || 'false' }}
+          CUSTOM_IN: ${{ inputs.custom_patches || 'false' }}
+        run: |
+          if [ "$ALL" = true ]; then
+            ksu='["KSUN","KSU","NO-ROOT"]'; perm='[false,true]'; custom='[false,true]'
+          else
+            ksu="[\"$KSU_IN\"]"; perm="[$PERM_IN]"; custom="[$CUSTOM_IN]"
+          fi
+          echo "matrix={\"ksu\":$ksu,\"permissive\":$perm,\"custom\":$custom}" >> "$GITHUB_OUTPUT"
+
+      - name: Create Release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 \
+            || gh release create "$RELEASE_TAG" --title "A346E $RELEASE_TAG" --target "$GITHUB_SHA" \
+                 --notes "SM-A346E kernel, AnyKernel3 packages."
+
   build:
-    name: Build A346E Kernel
+    name: ${{ matrix.ksu }} permissive=${{ matrix.permissive }} custom=${{ matrix.custom }}
+    needs: setup
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    env:
+      KSU_VAR: ${{ matrix.ksu }}
+      PERMISSIVE: ${{ matrix.permissive }}
+      CUSTOM_PATCH: ${{ matrix.custom }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -227,67 +267,40 @@ jobs:
         run: bash ci/verify-fdo.sh src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image
 
       - name: Package
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          work="$PWD"
-          bin=src/kernel/bazel-bin/kernel_device_modules-6.6
-          kbin="$bin/mgk_64_k66_kernel_aarch64.user"
-          mkdir -p artifacts/assets
+          kbin=src/kernel/bazel-bin/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user
 
-          tar -czf artifacts/assets/kernel-image.tar.gz -C "$kbin" Image Image.gz Image.lz4
+          root="$KSU_VAR"
+          if [ "$KSU_VAR" != NO-ROOT ]; then
+            dir=KernelSU-Next
+            if [ "$KSU_VAR" = KSU ]; then dir=KernelSU; fi
+            ver="$(git -C "src/kernel-6.6/$dir" describe --tags --abbrev=0)"
+            root="$KSU_VAR($ver)"
+          fi
+
+          mode=enforcing
+          if [ "$PERMISSIVE" = true ]; then mode=permissive; fi
+          extra=""
+          if [ "$CUSTOM_PATCH" = true ]; then extra=-custom; fi
+
+          name="AnyKernel3-A346E-${root}-${mode}${extra}"
+          echo "NAME=$name" >> "$GITHUB_ENV"
 
           bash ci/package-anykernel.sh "$AK3_REPO" "$kbin/Image" AnyKernel3
-          (cd AnyKernel3 && zip -r9 "$work/artifacts/assets/AnyKernel3-A346E-${KSU_VAR}.zip" .)
-
-          clang_ver="$(src/kernel/prebuilts/clang/host/linux-x86/clang-r510928/bin/clang --version | head -n1)"
-          kver="$(make -s -C src/kernel-6.6 kernelversion)"
-
-          cat > release-notes.md <<EOF
-          # SM-A346E kernel
-
-          Samsung Galaxy A34 5G, Linux $kver. KernelSU: $KSU_VAR, permissive: $PERMISSIVE, extra patches: $CUSTOM_PATCH.
-
-          ## Build
-
-          - Device: SM-A346E
-          - Project: mgk_64_k66
-          - Mode: user
-          - Compiler: $clang_ver
-          - Workflow run: $RUN_URL
-
-          ## Downloads
-
-          - AnyKernel3-A346E-${KSU_VAR}.zip - flashable AnyKernel3 package (Image only)
-          - kernel-image.tar.gz - Image, Image.gz, Image.lz4
-          EOF
+          sed -i "s|^kernel.string=.*|kernel.string=a34x_Kernel ${root} ${mode}${extra}|" AnyKernel3/anykernel.sh
 
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v7
         with:
-          name: AnyKernel3-A346E-${{ env.KSU_VAR }}
+          name: ${{ env.NAME }}
           path: AnyKernel3
 
-      - name: Upload kernel-image
-        uses: actions/upload-artifact@v7
-        with:
-          name: kernel-image
-          path: artifacts/assets/kernel-image.tar.gz
-
-      - name: Publish Release
+      - name: Upload to Release
         if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          tag="$RELEASE_TAG"
-          title="A346E $tag"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$title" --notes-file release-notes.md
-          else
-            gh release create "$tag" --title "$title" --notes-file release-notes.md
-          fi
-          gh release upload "$tag" artifacts/assets/* --clobber
+          (cd AnyKernel3 && zip -qr9 "../${NAME}.zip" .)
+          gh release upload "$RELEASE_TAG" "${NAME}.zip" --clobber
