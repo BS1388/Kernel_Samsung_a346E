@@ -70,9 +70,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$RELEASE_TAG" >/dev/null 2>&1 \
-            || gh release create "$RELEASE_TAG" --title "A346E $RELEASE_TAG" --target "$GITHUB_SHA" \
-                 --notes "SM-A346E kernel, AnyKernel3 packages."
+          notes="Kernel Samsung Galaxy A34 5G | AnyKernel3"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes "$notes"
+          else
+            gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --target "$GITHUB_SHA" --notes "$notes"
+          fi
 
   build:
     name: ${{ matrix.ksu }} permissive=${{ matrix.permissive }} custom=${{ matrix.custom }}
