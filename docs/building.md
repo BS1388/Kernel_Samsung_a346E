@@ -2,9 +2,15 @@
 
 Run from the repository root. build.py needs Python 3.10 or later.
 
+KernelSU, SELinux permissive, custom patches and the extra kernel options
+(including IPSet) come from ci/prepare.sh. Run it before build.py:
+
+    KSU_VAR=KSUN bash ci/prepare.sh
+
 ## Stages
 
-    config      write .config from gki_defconfig, the MediaTek overlays and disable_module_sig.config
+    config      apply patch/kernel-6.6 fixes, then write .config from gki_defconfig,
+                the MediaTek overlays and disable_module_sig.config
     kernel      build Image.gz
     modules     build the in-tree modules
     devmodules  build kernel_device_modules-6.6 as an M= tree
@@ -73,9 +79,7 @@ To build with a clang binary or bin directory elsewhere:
 
 ## CI
 
-.github/workflows has one workflow per output: kernel-image.yml,
-out-of-tree-modules.yml, kernel-modules.yml, device-modules.yml and
-vendor-modules.yml. Each runs a Kleaf build on ubuntu-24.04 with the AOSP
-main-kernel-build-2024 prebuilts and Clang r510928, and uploads its own
-artifacts. build.yml builds everything and publishes a GitHub release with
-dist.tar.gz and every module as a separate asset.
+.github/workflows/build.yml is the only workflow. It runs a Kleaf build on
+ubuntu-24.04 with the AOSP main-kernel-build-2024 prebuilts and Clang r510928,
+and outputs a flashable AnyKernel3 zip only. See
+[WORKFLOW-README.md](WORKFLOW-README.md) for inputs, output names and releases.
