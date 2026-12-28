@@ -24,7 +24,7 @@ Open the **Actions** tab, pick **Build A346E Kernel** (`.github/workflows/build.
 | `ksu_variant` | `KSUN` (KernelSU-Next), `KSU` (KernelSU), `NO-ROOT` | `KSUN` |
 | `permissive` | SELinux permissive | off |
 | `custom_patches` | apply every `patch/*.patch` | off |
-| `release_tag` | optional GitHub Release tag (empty = upload Artifacts only) | `''` |
+| `release_tag` | GitHub Release tag and title, used exactly as typed (empty = upload Artifacts only) | `''` |
 
 A push to `A346E` automatically builds `KSUN`, SELinux enforcing, without custom patches. Changes to `README.md` and `docs/` do not start a build.
 
@@ -37,6 +37,13 @@ AnyKernel3-A346E-NO-ROOT-enforcing.zip
 ```
 
 The version is the latest KernelSU or KernelSU-Next tag at build time. The same information is shown while flashing.
+
+### Downloads
+
+- **Artifacts** (on the workflow run page): each download is already a flashable zip, so do not zip it again.
+- **Releases** (when `release_tag` is set): every built package is attached, and the description reads `Kernel Samsung Galaxy A34 5G | AnyKernel3`. Running again with the same tag updates the title and description and replaces files that have the same name. GitHub may change the parentheses in asset names.
+
+With `build_all`, each combination runs as its own job, so one failure does not stop the others.
 
 > [!WARNING]
 > `custom_patches` currently applies `patch/0001-Thermal.patch`. It removes thermal throttling, makes most temperature sensors read 0 and disables the battery over-current and low-battery protections. The phone can overheat, shut down suddenly or damage its battery. Leave it off unless you accept that risk.
