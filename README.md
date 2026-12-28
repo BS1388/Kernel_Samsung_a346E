@@ -20,13 +20,23 @@ Open the **Actions** tab, pick **Build A346E Kernel** (`.github/workflows/build.
 
 | input | values | default |
 |---|---|---|
-| `build_mode` | `kernel-and-dlkm` (`Image` + `vendor_dlkm.img` + AnyKernel3), `kernel-only` (`Image` + AnyKernel3), `full` (everything + headers + `dist.tar.gz`) | `kernel-and-dlkm` |
+| `build_all` | build all 12 combinations (root, SELinux, custom patches); the next three inputs are ignored | off |
 | `ksu_variant` | `KSUN` (KernelSU-Next), `KSU` (KernelSU), `NO-ROOT` | `KSUN` |
 | `permissive` | SELinux permissive | off |
 | `custom_patches` | apply every `patch/*.patch` | off |
 | `release_tag` | optional GitHub Release tag (empty = upload Artifacts only) | `''` |
 
-A push to `A346E` automatically runs **Build A346E Kernel** with `kernel-and-dlkm` and `KSUN`.
+A push to `A346E` automatically builds `KSUN`, SELinux enforcing, without custom patches. Changes to `README.md` and `docs/` do not start a build.
+
+The only output is a flashable AnyKernel3 package, named like this:
+
+```
+AnyKernel3-A346E-KSUN(vx.x.x)-enforcing.zip
+AnyKernel3-A346E-KSU(vx.x.x)-permissive-custom.zip
+AnyKernel3-A346E-NO-ROOT-enforcing.zip
+```
+
+The version is the latest KernelSU or KernelSU-Next tag at build time. The same information is shown while flashing.
 
 > [!WARNING]
 > `custom_patches` currently applies `patch/0001-Thermal.patch`. It removes thermal throttling, makes most temperature sensors read 0 and disables the battery over-current and low-battery protections. The phone can overheat, shut down suddenly or damage its battery. Leave it off unless you accept that risk.
@@ -67,7 +77,7 @@ git checkout -- src && git clean -ffd src
 | `patch/kernel-6.6/` | compatibility fixes, always applied |
 | `patch/permissive/` | SELinux permissive patch |
 | `patch/*.patch` | optional patches |
-| `ci/` | source preparation and AutoFDO checks |
+| `ci/` | source preparation, AnyKernel3 packaging and AutoFDO checks |
 | `build.py`, `buildlib/`, `shims/` | host Clang build |
 | `.github/workflows/build.yml` | unified GitHub Actions workflow |
 
