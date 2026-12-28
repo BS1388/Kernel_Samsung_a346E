@@ -96,6 +96,7 @@ sed -i '/^# >>> a346e-ci$/,/^# <<< a346e-ci$/d' "$gki"
   printf 'CONFIG_IP_SET%s\n' =y _MAX=65534 _BITMAP_IP=y _BITMAP_IPMAC=y _BITMAP_PORT=y _HASH_IP=y \
     _HASH_IPMARK=y _HASH_IPPORT=y _HASH_IPPORTIP=y _HASH_IPPORTNET=y _HASH_IPMAC=y _HASH_MAC=y \
     _HASH_NETPORTNET=y _HASH_NET=y _HASH_NETNET=y _HASH_NETPORT=y _HASH_NETIFACE=y _LIST_SET=y
+  echo 'CONFIG_NETFILTER_XT_SET=y'
   echo "# <<< a346e-ci"
 } >> "$gki"
 
