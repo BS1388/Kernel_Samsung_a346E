@@ -3,7 +3,7 @@
 Custom kernel source for the **Samsung Galaxy A34 5G** (SM-A346E, MediaTek MT6877), based on **Linux 6.6.165**.
 
 - AnyKernel3: [AnyKernel3 a34x](https://github.com/BS1388/AnyKernel3-a34x)
-- Announcements (Telegram): [a346E Kernel](https://t.me/Kernel_a34x)
+- Telegram: [a346E Kernel](https://t.me/Kernel_a34x)
 
 ## Features
 
